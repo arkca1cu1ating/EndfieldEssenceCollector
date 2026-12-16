@@ -35,6 +35,11 @@
       </label>
       <label><input type="checkbox" id="skipSeen" checked> 이미 처리한 파일 건너뛰기</label>
     </div>
+    <div class="manual-add">
+      <h3>기질 직접 입력</h3>
+      <p class="hint">스크린샷 없이 기질을 추가합니다. 세 칸의 기질과 수치(1·2번째 1~6, 3번째 1~3)를 고르고 "추가"를 누르세요.</p>
+      <div class="row" id="manualRow"></div>
+    </div>
     <div id="progressWrap" class="hidden">
       <div class="progress"><div id="progressBar"></div></div>
       <div class="row between">
@@ -55,6 +60,7 @@
     </div>
     <p class="hint">인식이 불확실한 기질입니다. 미리보기를 보고 틀린 값을 고친 뒤 "확인"을 누르세요. 확인 전에는 장착 추천에 쓰이지 않습니다.<br>
       "확인 필요 모두 삭제" 후 같은 이미지를 다시 넣으면 새 판별 방식으로 다시 스캔됩니다.</p>
+    <p id="reviewEmpty" class="hint">지금은 확인할 기질이 없습니다. 스캔에서 인식이 불확실한 기질이 나오면 여기에 표시됩니다.</p>
     <div id="reviewList" class="review-list"></div>
   </section>
   <!-- 3. 교체 안내 -->
@@ -144,10 +150,6 @@
         <option value="cost">남은 비용 적은순</option>
       </select>
     </div>
-    <details class="manual">
-      <summary>직접 추가</summary>
-      <div class="row" id="manualRow"></div>
-    </details>
     <div class="table-wrap"><table id="listTable"></table></div>
   </section>
   <!-- 8. 게임 데이터 -->

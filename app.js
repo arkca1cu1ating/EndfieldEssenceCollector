@@ -474,7 +474,7 @@ function render() {
 function renderReview() {
   const checks = db.items.filter(i => i.st === 'check');
   $('reviewCount').textContent = checks.length;
-  $('reviewCard').classList.toggle('hidden', !checks.length);
+  $('reviewEmpty').classList.toggle('hidden', !!checks.length);
   $('reviewList').innerHTML = checks.slice(0, 200).map(i => `
     <div class="rv" data-id="${i.id}">
       ${thumbs.has(i.id) ? `<img src="${thumbs.get(i.id)}" alt="스킬 영역 미리보기">` : ''}
