@@ -1,34 +1,33 @@
 'use strict';
 /* ================= 응집점 파밍 추천 =================
    응집점 목록은 data/sites.json에서 불러온다 (data.js → SITE_REGIONS).
-   app.js의 전역(db, SETS, NAMES, PAT_RE, codeStr, remCost, patMatch, save, render, esc, $)을 사용한다.
-
-   순위 비교는 사전 순: 1순위 기대 획득량이 큰 곳 → 같으면 2순위 → 같으면 3순위(남은 재화 가중).
+   app.js의 전역(db, SETS, NAMES, PAT_RE, codeStr, remCost, patMatch, starOf, MAX_REM, clampCost, save, render, esc, $)을 사용한다.
+   순위 비교는 사전 순: 1순위 기대 획득량이 큰 곳 → 같으면 2순위 → 3순위 → 4순위.
    1순위: 맞는 기질이 없는 무기의 기질
    2순위: 도감용 기질 (2차 목표일 때만)
-   3순위: 기질은 있지만 663까지 남은 재화가 많은 무기 기질 */
+   3순위: 무기 기질 중 수치가 낮은 것 (663까지 남은 재화가 기준 이상)
+   4순위: 무기 기질이 아닌 조합의 도감 기질 중 수치가 낮은 것 (2차 목표일 때만) */
 let SITE_REGIONS = [];        // [{ name, sites: [{ key, name, attrs, series }] }]
 const siteKey = (place, name) => place + '|' + name;
 const FARM_DRAWS = 6;                // 한 번 돌 때 나오는 기질 수
-const FARM_MAXCOST = 910 + 910 + 420;
 const FARM_EPS = 1e-9;               // 이 차이 이하는 같은 값으로 본다
-const PRI_LABEL = ['1순위', '2순위', '3순위'];
+const FARM_LV = 4;                   // 순위 단계 수
+const PRI_LABEL = ['1순위', '2순위', '3순위', '4순위'];
 const FARM_STATSETS = (() => { const o = []; for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) for (let c = b + 1; c < 5; c++) o.push([a, b, c]); return o; })();
 const farmShort = (p, i) => NAMES[p][i].replace(/\s*증가$/, '');
 const farmCombo = n => [Math.floor(n / 168), Math.floor(n / 14) % 12, n % 14];   // n: 0~839
 const farmCode = n => codeStr(farmCombo(n));
 const siteOn = s => !db.siteOff[s.key];
-
 /* 제외한 응집점 목록 정리 (v5 저장 데이터의 체크 해제 상태를 옮겨 온다) */
 function farmNormalize() {
   if (!db.siteOff || typeof db.siteOff !== 'object' || Array.isArray(db.siteOff)) db.siteOff = {};
   if (Array.isArray(db.regions)) for (const r of db.regions) for (const s of r.sites || []) if (s && s.on === false) db.siteOff[siteKey(r.name, s.name)] = 1;
   delete db.regions; delete db.weights;
 }
-
 /* ---------- 목표(노릴 기질) 만들기 ----------
-   pri 0 = 1순위, 1 = 2순위, 2 = 3순위. w는 3순위의 가치(남은 재화 / 최대 재화) */
+   pri 0 = 1순위 … 3 = 4순위. w는 3·4순위의 가치(남은 재화 / 최대 재화) */
 function farmTargets(plan) {
+  const low = db.lowCost;
   const groups = new Map();
   for (const w of db.weapons) {
     if (!PAT_RE.test(w.pattern)) continue;
@@ -39,7 +38,7 @@ function farmTargets(plan) {
     else {
       const it = r.type === 'done' ? r.cur : r.item;   // equip·swap은 추천 기질 기준
       const c = it ? remCost(it.l) : 0;
-      if (c > 0) g.weak.push({ w, c });
+      if (c > 0 && c >= low) g.weak.push({ w, c });    // 수치가 낮은 무기 기질만
     }
   }
   const all = [];
@@ -57,20 +56,25 @@ function farmTargets(plan) {
     }
     if (g.weak.length) {
       const avg = g.weak.reduce((s, x) => s + x.c, 0) / g.weak.length;
-      out.push({ pri: 2, w: avg / FARM_MAXCOST, need: g.weak.length, off: 0, combos, label: pat, names: g.weak.map(x => `${x.w.name} (남은 ${x.c})`) });
+      out.push({ pri: 2, w: avg / MAX_REM, need: g.weak.length, off: 0, combos, label: pat, names: g.weak.map(x => `${x.w.name} (남은 ${x.c})`) });
     }
   }
   if (db.goal === 2) {
+    const wpnAny = new Set(all.filter(n => db.weapons.some(w => PAT_RE.test(w.pattern) && patMatch(w.pattern, farmCombo(n)))));
     for (const n of all) {
-      if (plan.keepOf.has(n + 1)) continue;
-      // 무기에도 필요한 조합이면, 무기 몫(off)을 채운 다음 나온 것만 도감으로 계산
-      out.push({ pri: 1, w: 1, need: 1, off: p0Exact.get(n) || 0, combos: [n], label: farmCode(n), names: ['도감'] });
+      const keep = plan.keepOf.get(n + 1);
+      if (!keep) {
+        // 무기에도 필요한 조합이면, 무기 몫(off)을 채운 다음 나온 것만 도감으로 계산
+        out.push({ pri: 1, w: 1, need: 1, off: p0Exact.get(n) || 0, combos: [n], label: farmCode(n), names: ['도감'] });
+      } else if (!wpnAny.has(n)) {
+        const c = remCost(keep.l);
+        if (c > 0 && c >= low) out.push({ pri: 3, w: c / MAX_REM, need: 1, off: 0, combos: [n], label: farmCode(n), names: [`도감 ${keep.l.join('')} (남은 ${c})`] });
+      }
     }
   }
   for (const t of out) t.cs = t.combos.map(farmCombo);
   return out;
 }
-
 /* E[min(X, n)], X ~ 이항분포(6, p) */
 function farmExpMin(p, n) {
   if (p <= 0 || n <= 0) return 0;
@@ -88,16 +92,14 @@ function farmSiteSets(site) {
   for (const ch of site.series || '') { const i = SETS[2].indexOf(ch); if (i >= 0) R.add(i); }
   return { A, R };
 }
-
-/* 사전 순 비교: V = [1순위 기대 개수, 2순위 기대 개수, 3순위 가치]. 음수면 a가 더 좋다 */
+/* 사전 순 비교: V = [1순위 기대 개수, 2순위 기대 개수, 3순위 가치, 4순위 가치]. 음수면 a가 더 좋다 */
 function farmCmp(a, b) {
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < FARM_LV; k++) {
     const d = b.V[k] - a.V[k];
     if (Math.abs(d) > FARM_EPS * Math.max(1, Math.abs(a.V[k]), Math.abs(b.V[k]))) return d;
   }
   return 0;
 }
-
 /* 응집점마다 능력치 3종(10가지) × 속성·스킬 1종 고정을 모두 계산해 사전 순으로 가장 좋은 설정을 고른다 */
 function farmEvaluate(plan) {
   const targets = farmTargets(plan);
@@ -117,13 +119,13 @@ function farmEvaluate(plan) {
         if (fx.t === 1) return c[1] === fx.i ? 1 / 3 / R.size : 0;
         return c[2] === fx.i ? 1 / 3 / A.size : 0;
       };
-      const V = [0, 0, 0], E = [0, 0, 0], hits = []; let p0 = 0;
+      const V = [0, 0, 0, 0], E = [0, 0, 0, 0], hits = []; let p0 = 0;
       for (const t of targets) {
         let p = 0; for (const c of t.cs) p += pr(c);
         if (p <= 0) continue;
         const ev = farmExpMin(p, t.off + t.need) - farmExpMin(p, t.off);
         if (ev <= 0) continue;
-        E[t.pri] += ev; V[t.pri] += t.pri === 2 ? t.w * ev : ev;
+        E[t.pri] += ev; V[t.pri] += t.pri >= 2 ? t.w * ev : ev;
         if (t.pri === 0) p0 += p;
         hits.push({ t, p, ev });
       }
@@ -135,17 +137,17 @@ function farmEvaluate(plan) {
   results.sort((a, b) => farmCmp(a, b) || a.order - b.order);
   return { results, targets };
 }
-
 /* ---------- 렌더링 ---------- */
 const farmPct = x => (x * 100).toFixed(x < 0.01 ? 2 : 1) + '%';
 const farmNum = x => x.toFixed(3);
 function renderFarm(plan) {
   renderFarmSites();
+  if (document.activeElement !== $('lowCost')) $('lowCost').value = db.lowCost;
   const { results, targets } = farmEvaluate(plan);
-  const cnt = [0, 0, 0]; for (const t of targets) cnt[t.pri] += t.need;
+  const cnt = [0, 0, 0, 0]; for (const t of targets) cnt[t.pri] += t.need;
   const all = SITE_REGIONS.reduce((s, r) => s + r.sites.length, 0);
   const on = SITE_REGIONS.reduce((s, r) => s + r.sites.filter(siteOn).length, 0);
-  $('farmSummary').innerHTML = `목표 <b>${db.goal === 2 ? '2차' : '1차'}</b> · 1순위 ${cnt[0]}개 · 2순위 ${cnt[1]}개 · 3순위 ${cnt[2]}개 · 계산한 응집점 ${on}/${all}곳`;
+  $('farmSummary').innerHTML = `목표 <b>${db.goal === 2 ? '2차' : '1차'}</b> · ` + cnt.map((c, k) => `${PRI_LABEL[k]} ${c}개`).join(' · ') + ` · 계산한 응집점 ${on}/${all}곳`;
   if (!all) { $('farmResult').innerHTML = '<p class="hint">응집점 데이터가 없습니다. data/sites.json을 확인하세요.</p>'; return; }
   if (!targets.length) { $('farmResult').innerHTML = '<p class="hint">더 노릴 기질이 없습니다.</p>'; return; }
   const top = results.filter(r => r.V.some(v => v > FARM_EPS)).slice(0, 3);
@@ -160,16 +162,16 @@ function renderFarm(plan) {
     // 다음 순위와 어느 단계에서 갈렸는지
     const nx = top[k + 1];
     let why = '';
-    if (nx) { const lv = [0, 1, 2].find(i => Math.abs(r.V[i] - nx.V[i]) > FARM_EPS * Math.max(1, r.V[i], nx.V[i])); why = lv == null ? '다음 곳과 동률' : `다음 곳보다 ${PRI_LABEL[lv]}에서 앞섬`; }
+    if (nx) { const lv = [0, 1, 2, 3].find(i => Math.abs(r.V[i] - nx.V[i]) > FARM_EPS * Math.max(1, r.V[i], nx.V[i])); why = lv == null ? '다음 곳과 동률' : `다음 곳보다 ${PRI_LABEL[lv]}에서 앞섬`; }
     return `<div class="frec${k === 0 ? ' first' : ''}">
       <div class="fhead"><span class="frank">#${k + 1}</span> <b>${esc(r.region.name)} · ${esc(r.site.name)}</b>${why ? ` <span class="hint">${why}</span>` : ''}</div>
       <div class="row ffix">${r.ss.map(i => `<span class="fchip">${farmShort(0, i)}${usedStats.has(i) ? '' : ' <small>(아무거나)</small>'}</span>`).join('')}<span class="fchip main">${fixName}</span></div>
       <div class="fline">1회(6개)당 기대 획득
-        <span class="ftag p0">1순위 ${farmNum(r.E[0])}</span><span class="ftag p1">2순위 ${farmNum(r.E[1])}</span><span class="ftag p2">3순위 ${farmNum(r.E[2])} <small>(가치 ${farmNum(r.V[2])})</small></span>
+        <span class="ftag p0">1순위 ${farmNum(r.E[0])}</span><span class="ftag p1">2순위 ${farmNum(r.E[1])}</span><span class="ftag p2">3순위 ${farmNum(r.E[2])} <small>(가치 ${farmNum(r.V[2])})</small></span><span class="ftag p3">4순위 ${farmNum(r.E[3])} <small>(가치 ${farmNum(r.V[3])})</small></span>
         ${r.p0 > 0 ? `<span class="hint">· 1회에 1순위가 하나 이상 나올 확률 ${farmPct(runP0)} (평균 ${(1 / runP0).toFixed(1)}회)</span>` : ''}</div>
       <div class="fline">노리는 기질 ${shown.map(h => `<span class="ftag p${h.t.pri}" title="${esc(PRI_LABEL[h.t.pri] + ': ' + h.t.names.join(', '))}">${esc(h.t.label)}${h.t.need > 1 ? '×' + h.t.need : ''} · ${farmPct(h.p)}</span>`).join('')}${hits.length > shown.length ? ` <span class="hint">외 ${hits.length - shown.length}종</span>` : ''}</div>
     </div>`;
-  }).join('') + '<p class="hint">순위는 사전 순으로 정합니다: 1순위 기대 개수가 큰 곳 → 같으면 2순위 → 같으면 3순위 가치(남은 재화가 많은 기질일수록 큼). 태그의 % = 기질 1개가 그 기질로 나올 확률. 태그에 마우스를 올리면 해당 무기가 보입니다.</p>';
+  }).join('') + '<p class="hint">순위는 사전 순으로 정합니다: 1순위 기대 개수가 큰 곳 → 같으면 2순위 → 3순위 가치 → 4순위 가치 (남은 재화가 많은 기질일수록 가치가 큼). 태그의 % = 기질 1개가 그 기질로 나올 확률. 태그에 마우스를 올리면 해당 무기가 보입니다.</p>';
 }
 function renderFarmSites() {
   $('siteList').innerHTML = SITE_REGIONS.map((rg, ri) => `<div class="fregion" data-ri="${ri}">
@@ -181,9 +183,9 @@ function renderFarmSites() {
       <span class="fcode">${esc(s.attrs)} / ${esc(s.series)}</span></label>`).join('')}
   </div>`).join('') || '<p class="hint">응집점 데이터가 없습니다. data/sites.json을 확인하세요.</p>';
 }
-
 /* ---------- 이벤트 ---------- */
 function initFarm() {
+  $('lowCost').addEventListener('change', e => { db.lowCost = clampCost(e.target.value); e.target.value = db.lowCost; save(); render(); });
   $('btnSitesAll').addEventListener('click', () => { db.siteOff = {}; save(); render(); });
   $('siteList').addEventListener('click', e => {
     const rgEl = e.target.closest('.fregion'); if (!rgEl) return;

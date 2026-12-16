@@ -43,6 +43,7 @@
       </div>
     </div>
   </section>
+
   <!-- 2. 확인 필요 -->
   <section class="card" id="reviewCard">
     <div class="row between">
@@ -57,32 +58,55 @@
       "확인 필요 모두 삭제" 후 같은 이미지를 다시 넣으면 새 판별 방식으로 다시 스캔됩니다.</p>
     <div id="reviewList" class="review-list"></div>
   </section>
-  <!-- 3. 목표 -->
+
+  <!-- 3. 교체 안내 -->
   <section class="card">
     <div class="row between">
-      <h2><span class="no">03</span>목표<small>OBJECTIVE</small></h2>
+      <h2><span class="no">03</span>교체 안내 <span id="logCount" class="count">0</span><small>REPLACE</small></h2>
+      <button id="logClear" class="btn small" type="button">안내 지우기</button>
+    </div>
+    <p class="hint">기질은 조합마다 "그 조합을 쓰는 무기 수 + 도감 1개"까지만 보관합니다. (예: 민공방 무기가 2개면 최대 3개)<br>
+      새 기질을 추가하거나 스캔하면 같은 조합의 기질을 좋은 순(남은 재화가 적은 순)으로 정렬해 보여 주고, 넘친 기질은 "버리기"로 표시한 뒤 목록에서 지웁니다.</p>
+    <div id="logList" class="log-list"></div>
+  </section>
+
+  <!-- 4. 목표 -->
+  <section class="card">
+    <div class="row between">
+      <h2><span class="no">04</span>목표<small>OBJECTIVE</small></h2>
       <div class="row seg" role="radiogroup" aria-label="목표 선택">
         <label><input type="radio" name="goal" value="1" checked> 1차: 무기 기질 모으기</label>
         <label><input type="radio" name="goal" value="2"> 2차: 무기 장착 + 840종 도감</label>
       </div>
     </div>
+    <p class="hint">성급이 높은 무기부터 좋은 기질을 끼웁니다. 낮은 성급 무기에 끼운 기질이 더 좋으면 높은 성급 무기로 옮기도록 안내합니다.</p>
     <div id="goalSummary" class="summary"></div>
     <div class="row filters">
       <label><input type="checkbox" id="todoOnly"> 할 일 있는 무기만 보기</label>
       <input type="search" id="weaponSearch" placeholder="무기 이름 검색">
     </div>
     <div id="weaponGrid" class="weapon-grid"></div>
-    <div id="dexWrap" class="hidden">
-      <h3>840종 도감 <span class="hint">(장착하지 않은 보관용 기질 기준)</span></h3>
-      <div id="dex" class="dex"></div>
-    </div>
   </section>
-  <!-- 4. 응집점 파밍 추천 -->
+
+  <!-- 5. 840종 도감 -->
   <section class="card">
-    <h2><span class="no">04</span>응집점 파밍 추천 <span class="hint">(상위 3곳)</span><small>FARMING</small></h2>
-    <p class="hint">1순위: 맞는 기질이 없는 무기의 기질 → 2순위: 도감용 기질 (2차 목표) → 3순위: 이미 있지만 수치가 낮은 무기 기질<br>
-      순위는 사전 순으로 비교합니다. 1순위 기대 개수가 큰 곳이 앞서고, 같을 때만 2순위, 그다음 3순위를 봅니다.<br>
+    <h2><span class="no">05</span>840종 도감<small>CODEX</small></h2>
+    <p class="hint">표마다 1번째 기질 하나 · 가로 = 3번째(스킬) · 세로 = 2번째(속성).
+      <span class="lg have"></span> 보유 <span class="lg wpn"></span> 4~6성 무기의 필요 기질(3성 제외) <span class="lg have wpn"></span> 둘 다 · 칸에 마우스를 올리면 상세 정보가 보입니다.</p>
+    <div id="dex" class="dex"></div>
+  </section>
+
+  <!-- 6. 응집점 파밍 추천 -->
+  <section class="card">
+    <h2><span class="no">06</span>응집점 파밍 추천 <span class="hint">(상위 3곳)</span><small>FARMING</small></h2>
+    <p class="hint">1순위: 맞는 기질이 없는 무기의 기질 → 2순위: 도감용 기질 (2차 목표) → 3순위: 무기 기질 중 수치가 낮은 것 → 4순위: 무기 기질이 아닌 조합의 도감 기질 중 수치가 낮은 것 (2차 목표)<br>
+      순위는 사전 순으로 비교합니다. 1순위 기대 개수가 큰 곳이 앞서고, 같을 때만 2순위, 그다음 3순위, 4순위를 봅니다.<br>
       한 번 돌 때 기질 6개가 독립 추첨됩니다. 응집점마다 능력치 3종 고정 × 속성·스킬 1종 고정을 모두 계산합니다.</p>
+    <div class="row opts">
+      <label>"수치가 낮은" 기준: 663까지 남은 재화
+        <input type="number" id="lowCost" min="0" max="2240" step="10" value="1000"> 이상</label>
+      <span class="hint">(111 = 2240, 663 = 0)</span>
+    </div>
     <div id="farmSummary" class="hint"></div>
     <div id="farmResult"></div>
     <details class="manual">
@@ -94,11 +118,15 @@
       <div id="siteList"></div>
     </details>
   </section>
-  <!-- 5. 목록 -->
+
+  <!-- 7. 목록 -->
   <section class="card">
     <div class="row between">
-      <h2><span class="no">05</span>기질 목록 <span id="totalCount" class="count">0</span><small>INVENTORY</small></h2>
-      <label><input type="checkbox" id="groupView"> 같은 기질 묶어 보기</label>
+      <h2><span class="no">07</span>기질 목록 <span id="totalCount" class="count">0</span><small>INVENTORY</small></h2>
+      <div class="row">
+        <label><input type="checkbox" id="groupView"> 같은 기질 묶어 보기</label>
+        <button id="pruneBtn" class="btn small danger" type="button">초과 기질 정리</button>
+      </div>
     </div>
     <div class="row filters">
       <select id="f0"></select><select id="f1"></select><select id="f2"></select>
@@ -107,7 +135,7 @@
         <option value="equip">장착</option>
         <option value="rec">장착 추천</option>
         <option value="keep">도감 보관</option>
-        <option value="spare">여분</option>
+        <option value="drop">초과 (버릴 것)</option>
         <option value="check">확인 필요</option>
       </select>
       <select id="sortBy">
@@ -122,18 +150,20 @@
     </details>
     <div class="table-wrap"><table id="listTable"></table></div>
   </section>
-  <!-- 6. 게임 데이터 -->
+
+  <!-- 8. 게임 데이터 -->
   <section class="card">
     <div class="row between">
-      <h2><span class="no">06</span>게임 데이터 <span id="weaponCount" class="count">0</span><small>DATABASE</small></h2>
+      <h2><span class="no">08</span>게임 데이터 <span id="weaponCount" class="count">0</span><small>DATABASE</small></h2>
       <button id="btnReloadData" class="btn small" type="button">데이터 다시 불러오기</button>
     </div>
     <p class="hint">무기는 data/weapons.json, 응집점은 data/sites.json, 무기 사진은 images/weapons/ 폴더에서 읽습니다. 사이트에서는 수정할 수 없습니다.</p>
     <div id="dataPanel"></div>
   </section>
-  <!-- 7. 백업 -->
+
+  <!-- 9. 백업 -->
   <section class="card">
-    <h2><span class="no">07</span>백업 / 복원<small>BACKUP</small></h2>
+    <h2><span class="no">09</span>백업 / 복원<small>BACKUP</small></h2>
     <p class="hint">모든 데이터는 브라우저에 자동 저장됩니다. 백업 키에는 기질·레벨·장착 상태가 들어가고, 백업 파일에는 기질·장착 상태와 제외한 응집점이 들어갑니다. 무기 목록과 사진은 data·images 폴더가 원본입니다.</p>
     <div class="row">
       <button id="makeKey" class="btn primary" type="button">백업 키 만들기</button>

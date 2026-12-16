@@ -1,5 +1,5 @@
 'use strict';
-/* ================= v6: 게임 데이터 불러오기 =================
+/* ================= v7: 게임 데이터 불러오기 =================
    무기 목록: data/weapons.json   [{ "star": 6, "name": "무기 이름", "essence": "민공방" }, ...]
    응집점:   data/sites.json     [{ "place": "무릉", "name": "청파채", "attr": "속성 8글자", "skill": "스킬 8글자" }, ...]
    무기 사진: images/weapons/무기 이름.png (.webp, .jpg도 가능)
@@ -8,7 +8,7 @@ const DATA_URL = { weapons: 'data/weapons.json', sites: 'data/sites.json' };
 const IMG_DIR = 'images/weapons/';
 const IMG_EXT = ['png', 'webp', 'jpg'];
 const STAR_OK = [3, 4, 5, 6];
-const dataState = { status: 'wait', msgs: [], weapons: 0, sites: 0, at: null };
+const dataState = { status: 'wait', wOk: false, msgs: [], weapons: 0, sites: 0, at: null };
 const IMG_OK = new Map();     // 무기 이름 → 찾은 사진 주소
 const IMG_MISS = new Set();   // 사진을 찾지 못한 무기 이름
 
@@ -118,7 +118,7 @@ async function loadGameData() {
   if (sr.status === 'fulfilled') {
     try { SITE_REGIONS = parseSiteData(sr.value, msgs); okS = true; } catch (e) { msgs.push(e.message); }
   } else msgs.push(sr.reason.message + fileHint);
-  Object.assign(dataState, { status: okW && okS ? 'ok' : 'err', msgs, weapons: db.weapons.length, at: new Date() });
+  Object.assign(dataState, { status: okW && okS ? 'ok' : 'err', wOk: okW, msgs, weapons: db.weapons.length, at: new Date() });
   IMG_OK.clear(); IMG_MISS.clear();
   save(); render();
   if (okW) { await probeImages(); render(); }
