@@ -1,0 +1,92 @@
+이 폴더에 무기 사진을 넣으세요. 파일 이름 = 무기 이름 + 확장자(.png / .webp / .jpg).
+파일 이름에 쓸 수 없는 글자( \ / : * ? " < > | )는 _ 로 바꿔 적습니다. 다른 이름을 쓰려면 weapons.json에 "img": "파일이름.png"를 넣으세요.
+GitHub Pages는 대소문자를 구분합니다. 확장자는 소문자로 적으세요.
+
+[현재 weapons.json 기준 파일 이름]
+타르 11.png
+다호프 7.png
+오페로 77.png
+페코 5.png
+지미니 12.png
+드러난 칼날.png
+공업 0.1.png
+개척자의 이정표.png
+하울링 가드.png
+오토 하이퍼노바.png
+거대한 격랑.png
+불꽃의 시험.png
+아겔로스 사냥꾼.png
+끝없는 여정.png
+섬광 번개.png
+강철의 여운.png
+검은 추적자.png
+키메라의 정의.png
+작품_ 중생.png
+망자의 노래.png
+불사의 성주.png
+고대의 강줄기.png
+O.B.J. 스파이크.png
+O.B.J. 벨로시투스.png
+무가내하.png
+린수를 찾아서 3.0.png
+최후의 메아리.png
+중심력.png
+이성적인 작별.png
+황무지의 방랑자.png
+십이문.png
+O.B.J. 헤비 버든.png
+산의 지배자.png
+떠오르는 별.png
+선교의 자유.png
+O.B.J. 엣지 오브 라이트.png
+천둥의 흔적.png
+용사.png
+예술의 폭군.png
+O.B.J. 아츠 아이덴티티.png
+숭배의 시선.png
+헤라펜거.png
+J.E.T.png
+항로의 개척자.png
+사명의 길.png
+간식 시간.png
+모범.png
+등불의 사명.png
+쐐기.png
+바다와 별의 꿈.png
+장대한 염원.png
+과거의 일품.png
+붉게 물든 가호.png
+클래니벌.png
+작품_ 침식 흔적.png
+끝없는 방랑.png
+분쇄의 군주.png
+찬란한 밤의 데뷔.png
+반항.png
+폭발 유닛.png
+용조의 불꽃.png
+환상통.png
+전성기.png
+향수.png
+망각.png
+암흑의 횃불.png
+적영.png
+달콤한 거래.png
+기사도 정신.png
+부요.png
+옥에 깃든 형체.png
+유성 돌격.png
+고독한 나룻배.png
+테르밋 커터.png
+유구한 전승.png
+안개 속 불빛.png
+위대한 이름.png
+42식 · 척결.png
+백야의 별.png
+공명점.png
+늑대의 혈흔.png
+추운 밤의 그림자.png
+찬란했던 기억.png
+고난의 끝.png
+조망.png
+환월.png
+응집 공업.png

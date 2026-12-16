@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>기질 스캐너</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <div class="brand-sub">ESSENCE SCANNER // TERMINAL</div>
+      <h1>기질 스캐너</h1>
+    </div>
+  </div>
+  <span id="engineStatus" class="badge">OCR 엔진 대기</span>
+</header>
+<main>
+  <!-- 1. 이미지 업로드 -->
+  <section class="card">
+    <h2><span class="no">01</span>스크린샷 불러오기<small>IMPORT</small></h2>
+    <div id="drop" class="drop">
+      <p>이미지를 여기로 끌어다 놓거나 아래 버튼으로 선택하세요 (여러 장 가능)</p>
+      <div class="row">
+        <label class="btn primary">이미지 선택<input id="fileInput" type="file" accept="image/*" multiple hidden></label>
+        <label class="btn">폴더 선택<input id="dirInput" type="file" webkitdirectory multiple hidden></label>
+      </div>
+    </div>
+    <div class="row opts">
+      <label>동시 처리
+        <select id="concurrency"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
+      </label>
+      <label><input type="checkbox" id="skipSeen" checked> 이미 처리한 파일 건너뛰기</label>
+    </div>
+    <div id="progressWrap" class="hidden">
+      <div class="progress"><div id="progressBar"></div></div>
+      <div class="row between">
+        <span id="progressText"></span>
+        <button id="cancelBtn" class="btn small danger" type="button">중단</button>
+      </div>
+    </div>
+  </section>
+  <!-- 2. 확인 필요 -->
+  <section class="card" id="reviewCard">
+    <div class="row between">
+      <h2><span class="no">02</span>확인 필요 <span id="reviewCount" class="count">0</span><small>REVIEW</small></h2>
+      <div class="row">
+        <button id="rematchAll" class="btn small" type="button">OCR 원문으로 다시 판별</button>
+        <button id="approveAll" class="btn small" type="button">보이는 항목 모두 확인</button>
+        <button id="deleteChecks" class="btn small danger" type="button">확인 필요 모두 삭제</button>
+      </div>
+    </div>
+    <p class="hint">인식이 불확실한 기질입니다. 미리보기를 보고 틀린 값을 고친 뒤 "확인"을 누르세요. 확인 전에는 장착 추천에 쓰이지 않습니다.<br>
+      "확인 필요 모두 삭제" 후 같은 이미지를 다시 넣으면 새 판별 방식으로 다시 스캔됩니다.</p>
+    <div id="reviewList" class="review-list"></div>
+  </section>
+  <!-- 3. 목표 -->
+  <section class="card">
+    <div class="row between">
+      <h2><span class="no">03</span>목표<small>OBJECTIVE</small></h2>
+      <div class="row seg" role="radiogroup" aria-label="목표 선택">
+        <label><input type="radio" name="goal" value="1" checked> 1차: 무기 기질 모으기</label>
+        <label><input type="radio" name="goal" value="2"> 2차: 무기 장착 + 840종 도감</label>
+      </div>
+    </div>
+    <div id="goalSummary" class="summary"></div>
+    <div class="row filters">
+      <label><input type="checkbox" id="todoOnly"> 할 일 있는 무기만 보기</label>
+      <input type="search" id="weaponSearch" placeholder="무기 이름 검색">
+    </div>
+    <div id="weaponGrid" class="weapon-grid"></div>
+    <div id="dexWrap" class="hidden">
+      <h3>840종 도감 <span class="hint">(장착하지 않은 보관용 기질 기준)</span></h3>
+      <div id="dex" class="dex"></div>
+    </div>
+  </section>
+  <!-- 4. 응집점 파밍 추천 -->
+  <section class="card">
+    <h2><span class="no">04</span>응집점 파밍 추천 <span class="hint">(상위 3곳)</span><small>FARMING</small></h2>
+    <p class="hint">1순위: 맞는 기질이 없는 무기의 기질 → 2순위: 도감용 기질 (2차 목표) → 3순위: 이미 있지만 수치가 낮은 무기 기질<br>
+      순위는 사전 순으로 비교합니다. 1순위 기대 개수가 큰 곳이 앞서고, 같을 때만 2순위, 그다음 3순위를 봅니다.<br>
+      한 번 돌 때 기질 6개가 독립 추첨됩니다. 응집점마다 능력치 3종 고정 × 속성·스킬 1종 고정을 모두 계산합니다.</p>
+    <div id="farmSummary" class="hint"></div>
+    <div id="farmResult"></div>
+    <details class="manual">
+      <summary>응집점 선택 (가기 싫은 곳 제외)</summary>
+      <div class="row">
+        <button id="btnSitesAll" class="btn small" type="button">전부 선택</button>
+      </div>
+      <p class="hint">체크를 해제한 응집점은 계산에서 빠집니다. 응집점 추가·수정은 data/sites.json에서 합니다.</p>
+      <div id="siteList"></div>
+    </details>
+  </section>
+  <!-- 5. 목록 -->
+  <section class="card">
+    <div class="row between">
+      <h2><span class="no">05</span>기질 목록 <span id="totalCount" class="count">0</span><small>INVENTORY</small></h2>
+      <label><input type="checkbox" id="groupView"> 같은 기질 묶어 보기</label>
+    </div>
+    <div class="row filters">
+      <select id="f0"></select><select id="f1"></select><select id="f2"></select>
+      <select id="fUse">
+        <option value="">용도: 전체</option>
+        <option value="equip">장착</option>
+        <option value="rec">장착 추천</option>
+        <option value="keep">도감 보관</option>
+        <option value="spare">여분</option>
+        <option value="check">확인 필요</option>
+      </select>
+      <select id="sortBy">
+        <option value="new">최근 추가순</option>
+        <option value="code">조합 번호순</option>
+        <option value="cost">남은 비용 적은순</option>
+      </select>
+    </div>
+    <details class="manual">
+      <summary>직접 추가</summary>
+      <div class="row" id="manualRow"></div>
+    </details>
+    <div class="table-wrap"><table id="listTable"></table></div>
+  </section>
+  <!-- 6. 게임 데이터 -->
+  <section class="card">
+    <div class="row between">
+      <h2><span class="no">06</span>게임 데이터 <span id="weaponCount" class="count">0</span><small>DATABASE</small></h2>
+      <button id="btnReloadData" class="btn small" type="button">데이터 다시 불러오기</button>
+    </div>
+    <p class="hint">무기는 data/weapons.json, 응집점은 data/sites.json, 무기 사진은 images/weapons/ 폴더에서 읽습니다. 사이트에서는 수정할 수 없습니다.</p>
+    <div id="dataPanel"></div>
+  </section>
+  <!-- 7. 백업 -->
+  <section class="card">
+    <h2><span class="no">07</span>백업 / 복원<small>BACKUP</small></h2>
+    <p class="hint">모든 데이터는 브라우저에 자동 저장됩니다. 백업 키에는 기질·레벨·장착 상태가 들어가고, 백업 파일에는 기질·장착 상태와 제외한 응집점이 들어갑니다. 무기 목록과 사진은 data·images 폴더가 원본입니다.</p>
+    <div class="row">
+      <button id="makeKey" class="btn primary" type="button">백업 키 만들기</button>
+      <button id="copyKey" class="btn" type="button">복사</button>
+      <button id="saveFile" class="btn" type="button">전체 백업 파일 저장</button>
+      <label class="btn">백업 파일 불러오기<input id="loadFile" type="file" accept=".json,.txt,application/json,text/plain" hidden></label>
+    </div>
+    <textarea id="keyBox" rows="4" placeholder="여기에 백업 키가 표시됩니다. 복원하려면 키를 붙여 넣으세요."></textarea>
+    <div class="row between">
+      <span id="keyInfo" class="hint"></span>
+      <span class="row">
+        <button id="restoreMerge" class="btn" type="button">키로 복원 (추가)</button>
+        <button id="restoreReplace" class="btn" type="button">키로 복원 (교체)</button>
+        <button id="clearAll" class="btn danger" type="button">기질 전체 삭제</button>
+      </span>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+<script src="farm.js"></script>
+<script src="data.js"></script>
+</body>
+</html>
