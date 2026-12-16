@@ -43,7 +43,6 @@
       </div>
     </div>
   </section>
-
   <!-- 2. 확인 필요 -->
   <section class="card" id="reviewCard">
     <div class="row between">
@@ -58,7 +57,6 @@
       "확인 필요 모두 삭제" 후 같은 이미지를 다시 넣으면 새 판별 방식으로 다시 스캔됩니다.</p>
     <div id="reviewList" class="review-list"></div>
   </section>
-
   <!-- 3. 교체 안내 -->
   <section class="card">
     <div class="row between">
@@ -69,7 +67,6 @@
       새 기질을 추가하거나 스캔하면 같은 조합의 기질을 좋은 순(남은 재화가 적은 순)으로 정렬해 보여 주고, 넘친 기질은 "버리기"로 표시한 뒤 목록에서 지웁니다.</p>
     <div id="logList" class="log-list"></div>
   </section>
-
   <!-- 4. 목표 -->
   <section class="card">
     <div class="row between">
@@ -80,7 +77,8 @@
       </div>
     </div>
     <p class="hint">성급이 높은 무기부터 좋은 기질을 끼웁니다. 낮은 성급 무기에 끼운 기질이 더 좋으면 높은 성급 무기로 옮기도록 안내합니다.<br>
-      "기질 id 순"으로 보면 같은 필요 기질의 무기와 보유 기질이 한곳에 모입니다. 성급이 같은 두 무기는 "기질 맞바꾸기"로 원하는 무기에 더 좋은 기질을 끼울 수 있습니다.</p>
+      "기질 id 순"으로 보면 같은 필요 기질의 무기와 보유 기질이 한곳에 모입니다. 성급이 같은 두 무기는 "기질 맞바꾸기"로 원하는 무기에 더 좋은 기질을 끼울 수 있습니다.<br>
+      무기 카드의 "기질 직접 추가"를 펼치면 그 무기의 필요 기질이 채워진 상태로 수치만 입력해 추가할 수 있습니다.</p>
     <div id="goalSummary" class="summary"></div>
     <div class="row filters">
       <label><input type="checkbox" id="todoOnly"> 할 일 있는 무기만 보기</label>
@@ -92,7 +90,6 @@
     </div>
     <div id="weaponGrid" class="weapon-grid"></div>
   </section>
-
   <!-- 5. 840종 도감 -->
   <section class="card">
     <h2><span class="no">05</span>840종 도감<small>CODEX</small></h2>
@@ -100,7 +97,6 @@
       <span class="lg have"></span> 보유 <span class="lg wpn"></span> 4~6성 무기의 필요 기질(3성 제외) <span class="lg have wpn"></span> 둘 다 · 칸에 마우스를 올리면 상세 정보가 보입니다.</p>
     <div id="dex" class="dex"></div>
   </section>
-
   <!-- 6. 응집점 파밍 추천 -->
   <section class="card">
     <h2><span class="no">06</span>응집점 파밍 추천 <span class="hint">(상위 3곳)</span><small>FARMING</small></h2>
@@ -123,7 +119,6 @@
       <div id="siteList"></div>
     </details>
   </section>
-
   <!-- 7. 목록 -->
   <section class="card">
     <div class="row between">
@@ -155,7 +150,6 @@
     </details>
     <div class="table-wrap"><table id="listTable"></table></div>
   </section>
-
   <!-- 8. 게임 데이터 -->
   <section class="card">
     <div class="row between">
@@ -165,7 +159,6 @@
     <p class="hint">무기는 data/weapons.json, 응집점은 data/sites.json, 무기 사진은 images/weapons/ 폴더에서 읽습니다. 사이트에서는 수정할 수 없습니다.</p>
     <div id="dataPanel"></div>
   </section>
-
   <!-- 9. 백업 -->
   <section class="card">
     <h2><span class="no">09</span>백업 / 복원<small>BACKUP</small></h2>

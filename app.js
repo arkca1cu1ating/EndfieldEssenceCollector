@@ -450,7 +450,7 @@ function decodeKey(key) {
 }
 /* ================= 렌더링 ================= */
 function selHTML(setIdx, val, opt = {}) {
-  let h = `<select data-pos="${setIdx}"${opt.id ? ` id="${opt.id}"` : ''} aria-label="${setIdx + 1}번째 기질">`;
+  let h = `<select data-pos="${setIdx}"${opt.id ? ` id="${opt.id}"` : ''}${opt.disabled ? ' disabled' : ''} aria-label="${setIdx + 1}번째 기질">`;
   if (opt.all) h += `<option value="-1">${setIdx + 1}번째: 전체</option>`;
   [...SETS[setIdx]].forEach((ch, i) => {
     h += `<option value="${i}"${val === i ? ' selected' : ''} title="${NAMES[setIdx][i]}">${ch} (${NAMES[setIdx][i].replace(/\s*증가$/, '')})</option>`;
@@ -532,6 +532,11 @@ function renderGoal(plan) {
   const itemOf = new Map(db.items.map(i => [i.id, i]));
   // 같은 필요 기질·같은 성급이면서 기질을 끼운 무기 (맞바꾸기 대상)
   const mates = w => db.weapons.filter(o => o !== w && o.pattern === w.pattern && starOf(o) === starOf(w) && o.equip != null && itemOf.has(o.equip));
+  // 무기 카드의 직접 추가 입력란: 필요 기질 글자는 고정, '-' 자리만 선택
+  const addRow = w => [0, 1, 2].map(p => {
+    const fixed = w.pattern[p] !== '-';
+    return selHTML(p, fixed ? SETS[p].indexOf(w.pattern[p]) : 0, { disabled: fixed }) + lvHTML(1, p);
+  }).join('');
   const card = ({ w, r }) => {
     const img = typeof weaponImgHTML === 'function' ? weaponImgHTML(w) : '';
     const from = r.from ? ` <span class="hint">(${esc(r.from.name)}에서 빼서)</span>` : '';
@@ -548,6 +553,8 @@ function renderGoal(plan) {
       <div class="wstar r${starOf(w)}">${w.star ? '★'.repeat(w.star) : '★ ?'}</div>
       <div class="wpat">필요 기질 <b>${esc(w.pattern)}</b></div>${body}
       ${cur ? `<div class="row wbtns"><button class="btn small" data-act="unequip" type="button">장착 해제</button>${mates(w).map(o => `<button class="btn small" data-act="trade" data-other="${o.id}" type="button" title="${esc(o.name)}의 ${esc(codeStr(itemOf.get(o.equip).c) + ' ' + itemOf.get(o.equip).l.join(''))}와(과) 맞바꿈">${esc(o.name)}와(과) 기질 맞바꾸기</button>`).join('')}</div>` : ''}
+      <details class="wadd"><summary>기질 직접 추가</summary>
+        <div class="row">${addRow(w)}<button class="btn small primary" data-act="addEss" type="button">추가</button></div></details>
       </div></div>`;
   };
   let html2 = '';
@@ -664,6 +671,13 @@ function afterEdit(it) {
   const w = db.weapons.find(w => w.equip === it.id);
   if (w && !patMatch(w.pattern, it.c)) { w.equip = null; toast(`${w.name}의 필요 기질과 맞지 않아 장착 해제했습니다`); }
 }
+/* 수동 입력 기질 추가 (07. 직접 추가와 04. 무기 카드에서 공통 사용) */
+function addManual(c, l) {
+  const it = { id: db.nextId++, c, l, src: '', st: 'ok', t: Date.now() };
+  db.items.push(it);
+  if (!noteNew([it], false)) toast(codeStr(c) + ' ' + l.join('') + ' 추가');
+  save(); render();
+}
 /* ================= 이벤트 ================= */
 function init() {
   load();
@@ -683,13 +697,7 @@ function init() {
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); runFiles(e.dataTransfer.files); });
   $('cancelBtn').addEventListener('click', () => { cancelFlag = true; });
-  $('manualAdd').addEventListener('click', () => {
-    const { c, l } = readRow($('manualRow'));
-    const it = { id: db.nextId++, c, l, src: '', st: 'ok', t: Date.now() };
-    db.items.push(it);
-    if (!noteNew([it], false)) toast(codeStr(c) + ' ' + l.join('') + ' 추가');
-    save(); render();
-  });
+  $('manualAdd').addEventListener('click', () => { const { c, l } = readRow($('manualRow')); addManual(c, l); });
   // 교체 안내
   $('logClear').addEventListener('click', () => { db.log = []; save(); render(); });
   // 확인 필요
@@ -746,8 +754,15 @@ function init() {
   // 무기 카드
   $('weaponGrid').addEventListener('click', e => {
     const btn = e.target.closest('button'); if (!btn) return;
-    const card = btn.closest('.wcard'), w = db.weapons.find(x => x.id === +card.dataset.wid); if (!w) return;
+    const card = btn.closest('.wcard'); if (!card) return;
+    const w = db.weapons.find(x => x.id === +card.dataset.wid); if (!w) return;
     const act = btn.dataset.act;
+    if (act === 'addEss') {
+      // 카드에서 직접 입력한 기질 추가 → 같은 조합과 비교해 교체 안내에 표시
+      const { c, l } = readRow(btn.closest('.wadd'));
+      if (!patMatch(w.pattern, c)) return toast('필요 기질과 맞지 않습니다');
+      return addManual(c, l);
+    }
     if (act === 'equip') {
       const it = byId(+btn.dataset.item); if (!it) return;
       db.weapons.forEach(x => { if (x.equip === it.id) x.equip = null; });
@@ -777,7 +792,7 @@ function init() {
     const key = db.items.length ? makeKey() : '';
     const idx = new Map(db.items.map((i, n) => [i.id, n]));
     const data = {
-      app: 'essence-scanner', version: 8, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
+      app: 'essence-scanner', version: 9, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
       items: db.items.map(i => ({ c: codeStr(i.c), l: i.l.join(''), st: i.st, src: i.src || '' })),
       // 장착 정보만 이름 기준으로 저장 (무기 목록·사진은 data/·images/ 폴더에서 관리)
       weapons: (syncEquips(), Object.entries(db.equips)).filter(([, id]) => idx.has(id)).map(([name, id]) => ({ name, equip: idx.get(id) })),

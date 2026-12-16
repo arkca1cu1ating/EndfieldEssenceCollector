@@ -11,14 +11,14 @@ const STAR_OK = [3, 4, 5, 6];
 const dataState = { status: 'wait', wOk: false, msgs: [], weapons: 0, sites: 0, at: null };
 const IMG_OK = new Map();     // 무기 이름 → 찾은 사진 주소
 const IMG_MISS = new Set();   // 사진을 찾지 못한 무기 이름
-
 /* 파일 이름에 쓸 수 없는 글자(\ / : * ? " < > |)는 _ 로 바꾼다. 예) "작품: 중생" → "작품_ 중생.png" */
 const imgBase = name => name.replace(/[\\/:*?"<>|]/g, '_').replace(/[\s.]+$/, '');
 const imgUrl = f => IMG_DIR + f.split('/').map(encodeURIComponent).join('/');
 function imgCandidates(w) {
   if (w.img) return [imgUrl(w.img)];
-  const b = imgBase(w.name);
-  return IMG_EXT.map(e => imgUrl(b + '.' + e));
+  // 1) 무기 이름 그대로 (예: J.E.T..png)  2) 쓸 수 없는 글자를 바꾼 이름 (예: J.E.T.png, 작품_ 중생.png)
+  const names = [...new Set([w.name.replace(/[\\/]/g, '_'), imgBase(w.name)])];
+  return names.flatMap(b => IMG_EXT.map(e => imgUrl(b + '.' + e)));
 }
 function weaponImgHTML(w) {
   const url = IMG_OK.get(w.name);
@@ -33,7 +33,6 @@ async function probeImages() {
     IMG_MISS.add(w.name);
   }));
 }
-
 /* ---------- JSON 읽기 ---------- */
 async function fetchJSON(url) {
   const r = await fetch(url + '?v=' + Date.now(), { cache: 'no-store' });
@@ -47,7 +46,6 @@ async function fetchJSON(url) {
   }
 }
 const pick = (o, keys) => { for (const k of keys) if (o[k] != null && o[k] !== '') return o[k]; return ''; };
-
 function parseWeaponData(raw, msgs) {
   const arr = Array.isArray(raw) ? raw : raw && Array.isArray(raw.weapons) ? raw.weapons : null;
   if (!arr) throw new Error('weapons.json은 [ ... ] 배열이어야 합니다');
@@ -68,7 +66,6 @@ function parseWeaponData(raw, msgs) {
   if (noStar.length) msgs.push(`star(3~6)가 비었거나 잘못된 무기 ${noStar.length}개 — 테두리가 회색으로 표시됩니다: ${noStar.slice(0, 8).join(', ')}${noStar.length > 8 ? ' …' : ''}`);
   return out;
 }
-
 function parseSiteData(raw, msgs) {
   const arr = Array.isArray(raw) ? raw : raw && Array.isArray(raw.sites) ? raw.sites : null;
   if (!arr) throw new Error('sites.json은 [ ... ] 배열이어야 합니다');
@@ -95,7 +92,6 @@ function parseSiteData(raw, msgs) {
   });
   return regions;
 }
-
 /* 이름 기준으로 저장된 장착 정보를 무기에 연결 */
 function applyEquips(list) {
   const items = new Map(db.items.map(i => [i.id, i]));
@@ -105,7 +101,6 @@ function applyEquips(list) {
   }
   return list;
 }
-
 async function loadGameData() {
   dataState.status = 'loading'; renderData();
   const msgs = [];
@@ -123,7 +118,6 @@ async function loadGameData() {
   save(); render();
   if (okW) { await probeImages(); render(); }
 }
-
 /* ---------- 6. 게임 데이터 패널 ---------- */
 function renderData() {
   const box = $('dataPanel'); if (!box) return;

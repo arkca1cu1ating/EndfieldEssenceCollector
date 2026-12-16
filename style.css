@@ -150,6 +150,14 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
 .wmsg{font-size:13px;margin-top:5px;padding:4px 8px;border-left:3px solid var(--acc);background:rgba(255,242,0,.07);color:#fff49a}
 .wmsg.miss{border-left-color:var(--bad);background:rgba(255,77,77,.08);color:#ff9d9d}
 .wbtns{margin-top:6px}
+/* 무기 카드의 기질 직접 추가 */
+.wadd{margin-top:6px}
+.wadd summary{cursor:pointer;color:var(--mute);font-size:12px}
+.wadd summary:hover{color:var(--acc)}
+.wadd .row{gap:4px;margin-top:4px}
+.wadd select{font-size:12px;padding:2px 4px;max-width:100%}
+.wadd select:disabled{opacity:1;color:var(--acc);border-color:var(--line)}
+.wadd input[type=number]{width:42px;padding:2px 4px}
 /* 기질 id 순 보기: 같은 필요 기질끼리 묶음 */
 .wgroup{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin-top:6px;padding:6px 10px;border-left:3px solid var(--acc);background:var(--bg)}
 .wgroup:first-child{margin-top:0}
@@ -216,7 +224,7 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
   header{background:rgba(245,245,242,.92)}
   .card::before,.stat::before,.frec.first::before,.lentry::before{background:#111}
   h2 .no{background:#111;color:var(--acc)}
-  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span{color:#8a7a00}
+  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span,.wadd select:disabled{color:#8a7a00}
   .count{border-color:#111;color:#111}
   .fchip.main{border-color:#111}
   .frec:not(.first) .frank{color:#111;border-color:#111}
