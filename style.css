@@ -4,8 +4,7 @@
   --bg:#0b0c0e; --bg2:#111317; --card:#15171b; --card2:#1b1e23; --line:#2b2f36; --line2:#3a3f48;
   --fg:#e8e8e4; --mute:#8b9099; --acc:#fff200; --acc-d:#c9be00; --acc-ink:#0b0c0e;
   --bad:#ff4d4d; --ok:#3ddc97; --info:#4fb3ff; --p4:#c79bff;
-  /* 성급 색: 받은 Display P3 값(EE79EF · F5BD41 · 8B54EF · 5AB7F5)을 sRGB로 변환한 값 */
-  --r6:#FF70F5; --r5:#FFBA00; --r4:#9451F8; --r3:#25BAFB; --r0:#5c626c;
+  --r6:#FF7000; --r5:#FFBB08; --r4:#9451F8; --r3:#26BAFB; --r0:#5c626c;
   --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
   --cut:10px;
 }
