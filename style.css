@@ -4,16 +4,10 @@
   --bg:#0b0c0e; --bg2:#111317; --card:#15171b; --card2:#1b1e23; --line:#2b2f36; --line2:#3a3f48;
   --fg:#e8e8e4; --mute:#8b9099; --acc:#fff200; --acc-d:#c9be00; --acc-ink:#0b0c0e;
   --bad:#ff4d4d; --ok:#3ddc97; --info:#4fb3ff; --p4:#c79bff;
+  /* 성급 색 (sRGB): 6성 · 5성 · 4성 · 3성 · 미입력 */
   --r6:#FF7000; --r5:#FFBB08; --r4:#9451F8; --r3:#26BAFB; --r0:#5c626c;
   --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
   --cut:10px;
-}
-/* P3를 표시할 수 있는 화면에서는 원래 P3 값을 그대로 쓴다 (sRGB 범위를 벗어난 부분까지 표현) */
-@supports (color: color(display-p3 1 1 1)){
-  @media (color-gamut: p3){
-    :root{--r6:color(display-p3 0.9333 0.4745 0.9373);--r5:color(display-p3 0.9608 0.7412 0.2549);
-      --r4:color(display-p3 0.5451 0.3294 0.9373);--r3:color(display-p3 0.3529 0.7176 0.9608)}
-  }
 }
 *{box-sizing:border-box}
 html{background:var(--bg)}
@@ -156,6 +150,14 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
 .wmsg{font-size:13px;margin-top:5px;padding:4px 8px;border-left:3px solid var(--acc);background:rgba(255,242,0,.07);color:#fff49a}
 .wmsg.miss{border-left-color:var(--bad);background:rgba(255,77,77,.08);color:#ff9d9d}
 .wbtns{margin-top:6px}
+/* 기질 id 순 보기: 같은 필요 기질끼리 묶음 */
+.wgroup{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin-top:6px;padding:6px 10px;border-left:3px solid var(--acc);background:var(--bg)}
+.wgroup:first-child{margin-top:0}
+.wgroup .gno{font-family:var(--mono);color:var(--mute);font-size:12px}
+.wgroup .gcode{font-size:17px;font-weight:800;letter-spacing:2px;color:var(--acc)}
+.wgroup .gess{display:flex;flex-wrap:wrap;gap:6px;font-size:12px}
+.wgroup .gess span{border:1px solid var(--line2);padding:1px 8px;background:var(--bg2)}
+.wgroup .gess b{font-family:var(--mono);font-size:13px;margin-right:4px}
 /* ---------- 도감 ---------- */
 .dex{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
 .dexblock table{width:auto;font-size:11px}
@@ -214,7 +216,7 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
   header{background:rgba(245,245,242,.92)}
   .card::before,.stat::before,.frec.first::before,.lentry::before{background:#111}
   h2 .no{background:#111;color:var(--acc)}
-  td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span{color:#8a7a00}
+  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span{color:#8a7a00}
   .count{border-color:#111;color:#111}
   .fchip.main{border-color:#111}
   .frec:not(.first) .frank{color:#111;border-color:#111}

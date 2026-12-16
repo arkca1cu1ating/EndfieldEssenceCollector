@@ -527,7 +527,12 @@ function renderGoal(plan) {
     .map(w => ({ w, r: plan.rec.get(w.id) || { type: 'missing' } }))
     .filter(x => !todoOnly || ['equip', 'swap', 'wrong'].includes(x.r.type) || (x.r.type === 'missing' && x.r.lost))
     .sort((a, b) => typeRank[a.r.type] - typeRank[b.r.type] || starOf(b.w) - starOf(a.w) || a.w.id - b.w.id);
-  $('weaponGrid').innerHTML = list.length ? list.map(({ w, r }) => {
+  const byIdSort = $('weaponSort').value === 'id';
+  if (byIdSort) list.sort((a, b) => patKey(a.w.pattern) - patKey(b.w.pattern) || starOf(b.w) - starOf(a.w) || a.w.id - b.w.id);
+  const itemOf = new Map(db.items.map(i => [i.id, i]));
+  // 같은 필요 기질·같은 성급이면서 기질을 끼운 무기 (맞바꾸기 대상)
+  const mates = w => db.weapons.filter(o => o !== w && o.pattern === w.pattern && starOf(o) === starOf(w) && o.equip != null && itemOf.has(o.equip));
+  const card = ({ w, r }) => {
     const img = typeof weaponImgHTML === 'function' ? weaponImgHTML(w) : '';
     const from = r.from ? ` <span class="hint">(${esc(r.from.name)}에서 빼서)</span>` : '';
     let body = '';
@@ -542,9 +547,37 @@ function renderGoal(plan) {
       <div class="wname" title="${esc(w.name)}">${esc(w.name)}</div>
       <div class="wstar r${starOf(w)}">${w.star ? '★'.repeat(w.star) : '★ ?'}</div>
       <div class="wpat">필요 기질 <b>${esc(w.pattern)}</b></div>${body}
-      ${cur ? `<div class="row wbtns"><button class="btn small" data-act="unequip" type="button">장착 해제</button></div>` : ''}
+      ${cur ? `<div class="row wbtns"><button class="btn small" data-act="unequip" type="button">장착 해제</button>${mates(w).map(o => `<button class="btn small" data-act="trade" data-other="${o.id}" type="button" title="${esc(o.name)}의 ${esc(codeStr(itemOf.get(o.equip).c) + ' ' + itemOf.get(o.equip).l.join(''))}와(과) 맞바꿈">${esc(o.name)}와(과) 기질 맞바꾸기</button>`).join('')}</div>` : ''}
       </div></div>`;
-  }).join('') : '<p class="hint">표시할 무기가 없습니다.</p>';
+  };
+  let html2 = '';
+  if (byIdSort) {
+    let last = null;
+    for (const x of list) {
+      if (x.w.pattern !== last) { last = x.w.pattern; html2 += groupHead(x.w.pattern, plan); }
+      html2 += card(x);
+    }
+  } else html2 = list.map(card).join('');
+  $('weaponGrid').innerHTML = list.length ? html2 : '<p class="hint">표시할 무기가 없습니다.</p>';
+}
+/* 필요 기질 정렬 키: 조합 번호 순. '-'(아무거나)는 그 자리의 맨 뒤 */
+function patKey(pat) {
+  const v = [0, 1, 2].map(p => pat[p] === '-' ? SETS[p].length : SETS[p].indexOf(pat[p]));
+  return v[0] * 13 * 15 + v[1] * 15 + v[2];
+}
+/* 기질 id 순 보기의 묶음 머리: 번호, 코드, 이 조합의 보유 기질(좋은 순)과 용도 */
+function groupHead(pat, plan) {
+  const exact = !pat.includes('-');
+  const ws = db.weapons.filter(w => w.pattern === pat);
+  const its = db.items.filter(i => i.st !== 'check' && patMatch(pat, i.c) && plan.usage(i) !== 'drop').sort(better);
+  const tag = i => {
+    const u = plan.usage(i), w = u === 'equip' ? plan.equipOf.get(i.id) : u === 'rec' ? plan.recOf.get(i.id) : null;
+    return `<span><b>${exact ? '' : esc(codeStr(i.c)) + ' '}${i.l.join('')}</b>${w ? esc(w.name) + (u === 'rec' ? ' 추천' : '') : u === 'keep' ? '도감' : ''}</span>`;
+  };
+  const shown = its.slice(0, 12);
+  return `<div class="wgroup">${exact ? `<span class="gno">#${comboNo([0, 1, 2].map(p => SETS[p].indexOf(pat[p])))}</span>` : ''}<span class="gcode">${esc(pat)}</span>
+    <span class="hint">무기 ${ws.length}개 · 보유 ${its.length}개</span>
+    <span class="gess">${shown.map(tag).join('') || '<span>보유 없음</span>'}${its.length > shown.length ? `<span>외 ${its.length - shown.length}개</span>` : ''}</span></div>`;
 }
 /* 840종 도감 표: 1번째 기질마다 12×14 표.
    초록 = 보유(무기용·도감용, 초과 제외) · 테두리 = 4~6성 무기의 필요 기질(3성 제외) */
@@ -637,6 +670,8 @@ function init() {
   for (let p = 0; p < 3; p++) $('f' + p).outerHTML = selHTML(p, -1, { all: true, id: 'f' + p });
   $('manualRow').innerHTML = [0, 1, 2].map(p => selHTML(p, 0) + lvHTML(1, p)).join('') + '<button class="btn small primary" id="manualAdd" type="button">추가</button>';
   ['f0', 'f1', 'f2', 'fUse', 'sortBy', 'groupView', 'todoOnly'].forEach(id => $(id).addEventListener('change', render));
+  $('weaponSort').value = db.wsort === 'id' ? 'id' : 'todo';
+  $('weaponSort').addEventListener('change', e => { db.wsort = e.target.value; save(); render(); });
   $('weaponSearch').addEventListener('input', render);
   document.querySelectorAll('input[name=goal]').forEach(r => r.addEventListener('change', () => { db.goal = +r.value; save(); render(); }));
   if (typeof initFarm === 'function') initFarm();
@@ -721,6 +756,14 @@ function init() {
       const res = noteNew([], true, '교체 후 정리');
       toast(`${w.name}: ${codeStr(it.c)} ${it.l.join('')} 장착` + (res ? ' · ' + logVerdict(res[0]) : ''));
     } else if (act === 'unequip') { w.equip = null; }
+    else if (act === 'trade') {
+      // 같은 필요 기질·같은 성급 무기끼리 장착 기질을 맞바꾼다
+      const o = db.weapons.find(x => x.id === +btn.dataset.other);
+      if (!o || o.equip == null || w.equip == null) return;
+      [w.equip, o.equip] = [o.equip, w.equip];
+      const a = byId(w.equip), b = byId(o.equip);
+      toast(`${w.name} ← ${codeStr(a.c)} ${a.l.join('')} · ${o.name} ← ${codeStr(b.c)} ${b.l.join('')}`);
+    }
     save(); render();
   });
   // 백업
@@ -734,7 +777,7 @@ function init() {
     const key = db.items.length ? makeKey() : '';
     const idx = new Map(db.items.map((i, n) => [i.id, n]));
     const data = {
-      app: 'essence-scanner', version: 7, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
+      app: 'essence-scanner', version: 8, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
       items: db.items.map(i => ({ c: codeStr(i.c), l: i.l.join(''), st: i.st, src: i.src || '' })),
       // 장착 정보만 이름 기준으로 저장 (무기 목록·사진은 data/·images/ 폴더에서 관리)
       weapons: (syncEquips(), Object.entries(db.equips)).filter(([, id]) => idx.has(id)).map(([name, id]) => ({ name, equip: idx.get(id) })),
