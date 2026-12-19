@@ -67,7 +67,9 @@ except ImportError:
 PORT = 8765                # 웹페이지가 연결하는 주소: http://127.0.0.1:8765
 START_DELAY = 10           # 시작 후 촬영까지 기다리는 시간(초)
 CLICK_WAIT = 0.35          # 기질을 누른 뒤 기다리는 시간(초)
-PANEL_WAIT = 0.8           # 오른쪽 패널이 그대로면 더 기다리는 최대 시간(초)
+PANEL_WAIT = 3.0           # 오른쪽 패널이 다 뜰 때까지 기다리는 최대 시간(초)
+# 아래 시간들은 모두 창의 "느린 컴퓨터 보정" 배수(1~5배)를 곱해서 쓴다
+SETTINGS_PATH = os.path.join(BASE_DIR, 'helper_settings.json')
 SCROLL_WAIT = 0.5          # 목록을 끈 뒤 화면이 멈출 때까지 기다리는 시간(초)
 MAX_SHOTS = 3000           # 한 번에 찍는 최대 장수
 JPEG_QUALITY = 95          # 저장 화질 (웹 OCR용, 4:4:4로 저장)
@@ -277,6 +279,17 @@ def grid_sig(arr, S):
     return arr[y0:y1:3, x0:x1:3].astype(np.int16)
 
 
+def panel_ready(arr, S):
+    """오른쪽 패널에 기질 정보(글자)가 떠 있는지. 로딩 중에는 비어 있어 밝기 변화가 거의 없다"""
+    x0, y0, x1, y1 = int(S.X(1490)), int(S.Y(290)), int(S.X(1880)), int(S.Y(540))
+    sub = arr[y0:y1:2, x0:x1:2].astype(np.float32).mean(axis=-1)
+    return float(sub.std()) > 22
+
+
+def same(a, b, thr=0.6):
+    return a.shape == b.shape and float(np.abs(a - b).mean()) < thr
+
+
 NO_CLICK_MSG = ('클릭이 게임에 전달되지 않습니다 (눌러도 선택이 바뀌지 않음). '
                 '도우미를 마우스 오른쪽 버튼 › "관리자 권한으로 실행"으로 다시 켜 보세요.')
 
@@ -298,12 +311,29 @@ class Ctrl:
         self.stop_evt = threading.Event()
         self.thread = None
         self.debug_path = ''
+        self.slow = 1.0                      # 느린 컴퓨터 보정 배수
+        try:
+            with open(SETTINGS_PATH, encoding='utf-8') as f:
+                self.slow = max(1.0, min(5.0, float(json.load(f).get('slow', 1.0))))
+        except Exception:
+            pass
+
+    def save_settings(self):
+        try:
+            with open(SETTINGS_PATH, 'w', encoding='utf-8') as f:
+                json.dump({'slow': self.slow}, f)
+        except Exception:
+            pass
+
+    def wait(self, sec):
+        """설정 배수를 곱해서 기다린다"""
+        self.sleep(sec * self.slow)
 
     def status(self):
         with self.lock:
             return {'state': self.state, 'msg': self.msg, 'count': self.count, 'session': self.session,
                     'remain': round(self.remain, 1), 'folder': self.session_dir() if self.session else self.root_dir,
-                    'test': self.test}
+                    'test': self.test, 'slow': self.slow}
 
     def set(self, **kw):
         with self.lock:
@@ -337,6 +367,18 @@ class Ctrl:
         x, y = cursor_pos()
         if x <= 2 and y <= 2:
             raise Stopped()
+
+    def wait_stable(self, sig, timeout):
+        """화면(sig로 고른 영역)이 두 번 연속 같아질 때까지 기다린다"""
+        img, arr = grab()
+        end = time.time() + timeout * self.slow
+        while time.time() < end:
+            self.sleep(0.15 * self.slow)
+            img2, arr2 = grab()
+            if same(sig(arr2), sig(arr)):
+                return img2, arr2
+            img, arr = img2, arr2
+        return img, arr
 
     def sleep(self, sec):
         end = time.time() + sec
@@ -410,10 +452,17 @@ def next_row(ctrl, S, arr, yb, top_yb):
             break
         prev, prev_rows = arr, rows
         drag_list(S, dist)
-        ctrl.sleep(SCROLL_WAIT)
-        _, arr = grab()
-        rows = find_rows(arr, S)
-        d, _ = est_shift(prev, arr, prev_rows, rows, S)
+        ctrl.wait(SCROLL_WAIT)
+        # 끈 만큼 움직일 때까지 기다린다. 컴퓨터가 느리면 화면이 늦게 따라온다.
+        # 시간이 다 지나도 덜 움직였으면 목록 끝으로 본다.
+        end = time.time() + 3.0 * ctrl.slow
+        while True:
+            _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 1.5)
+            rows = find_rows(arr, S)
+            d, _ = est_shift(prev, arr, prev_rows, rows, S)
+            if abs(d - dist) < S.Y(4) or time.time() >= end:
+                break
+            ctrl.sleep(0.2 * ctrl.slow)
         ny -= d
         ny = snap(ny, rows, S) or ny
         if abs(d) < 2 or abs(d - dist) < S.Y(4):
@@ -444,6 +493,11 @@ def run_capture(ctrl):
             ctrl.check_stop()
             color, _ = card_color(arr, S, col, yb)
             if color != 'yellow':
+                # 로딩 중이라 잘못 본 것일 수 있으니 기다렸다가 한 번 더 본다
+                ctrl.wait(1.0)
+                _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 3.0)
+                color, _ = card_color(arr, S, col, yb)
+            if color != 'yellow':
                 if color == 'purple':
                     return ctrl.count, '보라색(4성) 기질이 나와 멈췄습니다'
                 if color == 'none':
@@ -451,19 +505,35 @@ def run_capture(ctrl):
                 return ctrl.count, f'{row_no}번째 줄 {col + 1}번째 칸이 노란색이 아니라서({color}) 멈췄습니다'
             cx = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2)
             cy = yb - S.Y(G_CARD_H * 0.56)
-            before = grid_sig(arr, S)
-            click(cx, cy)
-            ctrl.sleep(CLICK_WAIT)
-            img, arr = grab()
-            t0 = time.time()
-            while np.abs(panel_sig(arr, S) - last).mean() < 0.8 and time.time() - t0 < PANEL_WAIT:
-                ctrl.sleep(0.1)
+            changed = False
+            for attempt in range(2):          # 반응이 없으면 한 번 더 누른다
+                before = grid_sig(arr, S)
+                click(cx, cy)
+                ctrl.wait(CLICK_WAIT)
                 img, arr = grab()
-            changed = (np.abs(panel_sig(arr, S) - last).mean() >= 0.8
-                       or np.abs(grid_sig(arr, S) - before).mean() >= 0.5)
+                end = time.time() + PANEL_WAIT * ctrl.slow
+                # 패널이 바뀌고, 글자가 다 뜨고, 화면이 멈출 때까지 기다린다
+                while time.time() < end:
+                    moved = (not same(panel_sig(arr, S), last, 0.8)) or (not same(grid_sig(arr, S), before, 0.5))
+                    if moved and panel_ready(arr, S):
+                        img2, arr2 = ctrl.wait_stable(lambda a: panel_sig(a, S), 1.5)
+                        if panel_ready(arr2, S):
+                            img, arr = img2, arr2
+                            changed = True
+                            break
+                    ctrl.sleep(0.15 * ctrl.slow)
+                    img, arr = grab()
+                if changed:
+                    break
+                if panel_ready(arr, S) and attempt == 0 and same(panel_sig(arr, S), last, 0.8):
+                    # 이미 선택된 칸(맨 처음)이면 패널이 그대로일 수 있다
+                    if col == 0 and row_no == 1:
+                        changed = True
+                        break
             no_effect = 0 if changed else no_effect + 1
-            if no_effect >= 2:   # 첫 칸은 이미 선택돼 있을 수 있어 두 번 연속일 때만 멈춘다
-                raise RuntimeError(NO_CLICK_MSG + ('' if is_admin() else ' (지금은 일반 권한으로 실행 중)'))
+            if no_effect >= 2:   # 두 칸 연속으로 반응이 없으면 멈춘다
+                raise RuntimeError(NO_CLICK_MSG + ('' if is_admin() else ' (지금은 일반 권한으로 실행 중)')
+                                   + ' 컴퓨터가 느리면 창의 "느린 컴퓨터 보정"을 올려 보세요.')
             last = panel_sig(arr, S)
             ctrl.save_shot(img)
             if ctrl.count >= MAX_SHOTS:
@@ -579,6 +649,13 @@ class App:
         tk.Button(row, text=f'시작 ({START_DELAY}초 뒤)', width=14, command=self.start).pack(side='left')
         tk.Button(row, text='중지 (F8)', width=10, command=ctrl.stop).pack(side='left', padx=6)
         tk.Button(row, text='화면 분석 테스트', command=self.test).pack(side='left')
+        row3 = tk.Frame(f); row3.pack(anchor='w', pady=(6, 0))
+        tk.Label(row3, text='느린 컴퓨터 보정 (대기 시간 배수)').pack(side='left')
+        self.slow_var = tk.DoubleVar(value=ctrl.slow)
+        tk.Scale(row3, from_=1, to=5, resolution=0.5, orient='horizontal', length=180,
+                 variable=self.slow_var, command=self.set_slow).pack(side='left', padx=6)
+        tk.Label(f, text='화면이 늦게 떠서 빈 패널이 찍히거나 중간에 멈추면 값을 올리세요. (1 = 가장 빠름)',
+                 fg='#555', justify='left', wraplength=460).pack(anchor='w')
         row2 = tk.Frame(f); row2.pack(anchor='w', pady=4)
         tk.Button(row2, text='저장 폴더 열기', command=self.open_dir).pack(side='left')
         tk.Button(row2, text='저장 폴더 바꾸기', command=self.pick_dir).pack(side='left', padx=6)
@@ -591,6 +668,9 @@ class App:
         self.notice = None
         self.prev = 'idle'
         self.root.after(150, self.poll)
+
+    def set_slow(self, v):
+        self.ctrl.set(slow=float(v)); self.ctrl.save_settings()
 
     def start(self):
         ok, msg = self.ctrl.start(START_DELAY)
