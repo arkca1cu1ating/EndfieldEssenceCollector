@@ -70,12 +70,32 @@ textarea{width:100%;margin:8px 0;font-family:var(--mono);font-size:12px;word-bre
 .opts{margin-top:10px;color:var(--mute);font-size:14px}
 .progress{height:6px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin:12px 0 6px}
 #progressBar{height:100%;width:0;background:repeating-linear-gradient(-45deg,var(--acc) 0 6px,var(--acc-d) 6px 12px);transition:width .2s}
+/* ---------- 자동 촬영 ---------- */
+.auto-cap{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
+.auto-cap h3{margin:0 0 2px}
+.auto-cap .c5{color:var(--r5)} .auto-cap .c4{color:var(--r4)}
+.cap-status{margin-top:8px;padding:6px 10px 6px 12px;border-left:3px solid var(--line2);background:var(--bg2);font-size:13px}
+.cap-status .hint{margin:2px 0 0}
+.cap-status.ok{border-left-color:var(--ok)}
+.cap-status.err{border-left-color:var(--bad)}
+.steps{margin:4px 0 8px;padding-left:22px;font-size:13px}
+.steps li{margin:3px 0}
+.steps code{font-family:var(--mono);font-size:12px;border:1px solid var(--line2);padding:0 5px;background:var(--bg)}
+.steps a{color:var(--acc)}
+#capNotice{position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:16px;max-width:min(92vw,640px);
+  padding:14px 22px;background:var(--acc);color:var(--acc-ink);font-size:15px;box-shadow:0 8px 30px rgba(0,0,0,.5);
+  clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,0 100%)}
+#capNotice > b{font-family:var(--mono);font-size:40px;line-height:1}
 /* ---------- 확인 필요 ---------- */
 .review-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
 .rv{border:1px solid var(--line);border-left:3px solid var(--bad);padding:8px;background:var(--bg2)}
 .rv img{width:100%;display:block;margin-bottom:6px;background:#000}
+.rv img.rv-wimg{width:70%}
 .rv .src{font-size:12px;color:var(--mute);word-break:break-all;font-family:var(--mono)}
 .rv .ocr{font-size:12px;color:#d6c95a;margin:4px 0}
+.rv .why{font-size:12px;color:#ff9d9d;margin:4px 0}
+.rv-w{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rv-w select{max-width:100%;font-size:13px}
 .filters{margin-bottom:10px}
 .manual-add{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}
 .manual-add h3{margin:0 0 2px}
@@ -217,6 +237,7 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
   h2 small{display:none}
   .fsite{grid-template-columns:auto 1fr}
   .fsite .fcode{grid-column:1/-1}
+  #capNotice > b{font-size:30px}
 }
 /* ---------- 밝은 테마 (Endfield 공식 사이트풍 밝은 회색) ---------- */
 @media (prefers-color-scheme: light){
@@ -226,7 +247,7 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
   header{background:rgba(245,245,242,.92)}
   .card::before,.stat::before,.frec.first::before,.lentry::before{background:#111}
   h2 .no{background:#111;color:var(--acc)}
-  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span,.wadd select:disabled{color:#8a7a00}
+  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span,.wadd select:disabled,.steps a{color:#8a7a00}
   .count{border-color:#111;color:#111}
   .fchip.main{border-color:#111}
   .frec:not(.first) .frank{color:#111;border-color:#111}
@@ -238,4 +259,6 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
   .dexblock td.wpn,.lg.wpn{outline-color:#111}
   .dmsg{color:#8a1c1c}
   .rv .ocr{color:#7a6a00}
+  .rv .why{color:#a01c1c}
+  .auto-cap .c5{color:#b07a00}
 }

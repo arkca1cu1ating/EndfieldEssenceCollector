@@ -1,0 +1,611 @@
+# -*- coding: utf-8 -*-
+"""
+기질 자동 촬영 도우미 (Windows 전용)
+
+- 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
+- 한 줄을 다 찍으면 목록을 스크롤해 다음 줄을 맨 위로 올린다.
+- 노란색(5성) 기질만 찍고, 보라색(4성) 기질이 나오면 멈춘다.
+- 기질 스캐너 웹페이지가 http://127.0.0.1:8765 로 시작·중지하고 찍은 사진을 가져간다.
+
+필요: Python 3.9 이상, pip install pillow numpy
+멈추기: F8, 마우스를 화면 왼쪽 위 모서리로, 또는 웹페이지·이 창의 "중지"
+"""
+import colorsys
+import ctypes
+import datetime
+import json
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+APP_TITLE = '기질 자동 촬영 도우미'
+
+if sys.platform != 'win32':
+    print('Windows에서만 동작합니다.')
+    sys.exit(1)
+
+# 화면 좌표와 실제 픽셀을 맞춘다 (Windows 배율 125%·150% 대비). Tk를 만들기 전에 호출해야 한다.
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+try:
+    import numpy as np
+    from PIL import ImageDraw, ImageGrab
+except ImportError:
+    _r = tk.Tk(); _r.withdraw()
+    messagebox.showerror(APP_TITLE, '필요한 패키지가 없습니다.\n명령 프롬프트에서 아래 명령을 실행한 뒤 다시 켜세요.\n\npy -m pip install pillow numpy')
+    sys.exit(1)
+
+# ================= 설정 =================
+PORT = 8765                # 웹페이지가 연결하는 주소: http://127.0.0.1:8765
+START_DELAY = 10           # 시작 후 촬영까지 기다리는 시간(초)
+CLICK_WAIT = 0.35          # 기질을 누른 뒤 기다리는 시간(초)
+PANEL_WAIT = 0.8           # 오른쪽 패널이 그대로면 더 기다리는 최대 시간(초)
+SCROLL_WAIT = 0.6          # 스크롤 후 화면이 멈출 때까지 기다리는 시간(초)
+MAX_SHOTS = 3000           # 한 번에 찍는 최대 장수
+JPEG_QUALITY = 95          # 저장 화질 (웹 OCR용, 4:4:4로 저장)
+STOP_KEY = 0x77            # F8
+
+# 1920x1080 기준 좌표. 다른 16:9 해상도는 비율로 환산한다.
+# 첨부 스크린샷(창고 화면) 기준: 카드 9열, 가로 간격 155.5, 세로 간격 155.7
+G_LEFT = 54.0              # 첫 열 카드의 왼쪽 x
+G_PITCH_X = 155.5          # 열 간격
+G_CARD_W = 143.0           # 카드 너비
+G_COLS = 9
+G_TOP = 118.0              # 목록이 보이는 영역의 위쪽 y
+G_BOTTOM = 955.0           # 목록이 보이는 영역의 아래쪽 y
+G_CARD_H = 144.0           # 카드 높이 (아래 색 띠 끝 기준)
+G_PITCH_Y = 155.7          # 줄 간격
+PANEL = (1480, 80, 1900, 960)   # 오른쪽 상세 패널 (눌렀을 때 바뀌었는지 확인)
+
+user32 = ctypes.windll.user32
+MOUSE_LEFTDOWN, MOUSE_LEFTUP, MOUSE_WHEEL = 0x0002, 0x0004, 0x0800
+
+
+class Stopped(Exception):
+    pass
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
+
+
+def cursor_pos():
+    p = POINT(); user32.GetCursorPos(ctypes.byref(p)); return p.x, p.y
+
+
+def move(x, y):
+    user32.SetCursorPos(int(round(x)), int(round(y)))
+
+
+def click(x, y):
+    move(x, y); time.sleep(0.06)
+    user32.mouse_event(MOUSE_LEFTDOWN, 0, 0, 0, 0); time.sleep(0.05)
+    user32.mouse_event(MOUSE_LEFTUP, 0, 0, 0, 0)
+
+
+def wheel(x, y, down):
+    move(x, y); time.sleep(0.05)
+    user32.mouse_event(MOUSE_WHEEL, 0, 0, -120 if down else 120, 0)
+
+
+def drag(x, y, dy):
+    """(x, y)를 누른 채 dy만큼 끌어서 목록을 움직인다. dy < 0 이면 위로 끈다(목록이 내려감)."""
+    move(x, y); time.sleep(0.05)
+    user32.mouse_event(MOUSE_LEFTDOWN, 0, 0, 0, 0)
+    steps = 12
+    for i in range(1, steps + 1):
+        move(x, y + dy * i / steps); time.sleep(0.02)
+    time.sleep(0.25)   # 관성 스크롤 방지
+    user32.mouse_event(MOUSE_LEFTUP, 0, 0, 0, 0)
+
+
+class Screen:
+    def __init__(self, img):
+        self.W, self.H = img.size
+        self.sx, self.sy = self.W / 1920, self.H / 1080
+
+    def X(self, v):
+        return v * self.sx
+
+    def Y(self, v):
+        return v * self.sy
+
+
+def grab():
+    img = ImageGrab.grab().convert('RGB')   # 주 모니터 전체
+    return img, np.asarray(img)
+
+
+# ================= 화면 분석 =================
+def colored(a):
+    """색 띠(노랑·주황·보라 등 채도가 높은 색) 픽셀"""
+    a = a.astype(np.int16)
+    mx, mn = a.max(axis=-1), a.min(axis=-1)
+    return (mx - mn > 100) & (mx > 150)
+
+
+def find_rows(arr, S):
+    """첫 열 카드 아래쪽의 색 띠를 찾아 줄마다 띠의 아래 끝 y를 돌려준다."""
+    x0, x1 = int(S.X(G_LEFT + 12)), int(S.X(G_LEFT + G_CARD_W - 12))
+    y0, y1 = max(0, int(S.Y(G_TOP - 30))), min(arr.shape[0], int(S.Y(G_BOTTOM + 30)))
+    frac = colored(arr[y0:y1, x0:x1]).mean(axis=1)
+    rows, start = [], None
+    for i, f in enumerate(list(frac) + [0.0]):
+        if f >= 0.7:
+            if start is None:
+                start = i
+            last = i
+        elif start is not None:
+            if last - start + 1 >= 2:
+                rows.append(y0 + last)
+            start = None
+    # 띠 사이가 너무 가까우면(한 카드 안의 무늬) 아래 것만 남긴다
+    out = []
+    for y in rows:
+        if out and y - out[-1] < S.Y(G_PITCH_Y * 0.5):
+            out[-1] = y
+        else:
+            out.append(y)
+    return out
+
+
+def card_color(arr, S, col, yb):
+    """col번째 카드의 아래 띠 색. ('yellow' | 'purple' | 'orange' | 'blue' | 'none' | 'other', 평균 RGB)"""
+    xl = G_LEFT + col * G_PITCH_X
+    x0, x1 = int(S.X(xl + 15)), int(S.X(xl + G_CARD_W - 15))
+    y0 = max(0, int(yb - S.Y(4)))
+    sub = arr[y0:int(yb) + 1, x0:x1]
+    if sub.size == 0:
+        return 'none', None
+    m = colored(sub)
+    if m.mean() < 0.5:
+        return 'none', None
+    r, g, b = sub[m].mean(axis=0)
+    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+    hue = h * 360
+    if 36 <= hue <= 70:
+        name = 'yellow'       # 5성 #FFBB08 (색상 44°)
+    elif 15 <= hue < 36:
+        name = 'orange'       # 6성 #FF7000 (색상 26°)
+    elif 235 <= hue <= 300:
+        name = 'purple'       # 4성 #9451F8 (색상 266°)
+    elif 180 <= hue < 235:
+        name = 'blue'         # 3성 #26BAFB
+    else:
+        name = 'other'
+    return name, (int(r), int(g), int(b))
+
+
+def est_shift(prev, cur, prev_rows, cur_rows, S):
+    """스크롤 전후 화면을 비교해 목록이 위로 움직인 픽셀 수를 구한다 (아래로 움직였으면 음수)."""
+    x0 = int(S.X(G_LEFT)); x1 = int(S.X(G_LEFT + (G_COLS - 1) * G_PITCH_X + G_CARD_W))
+    y0 = int(S.Y(G_TOP)); y1 = int(S.Y(G_BOTTOM))
+    P = prev[y0:y1, x0:x1:2].astype(np.int16)
+    C = cur[y0:y1, x0:x1:2].astype(np.int16)
+    n = P.shape[0]
+
+    def err(d):
+        k = int(round(d))
+        if abs(k) > n * 0.6:          # 겹치는 부분이 너무 작으면 우연히 맞아 보일 수 있다
+            return None
+        A, B = (P[k:], C[:n - k]) if k >= 0 else (P[:n + k], C[-k:])
+        return float(np.abs(A[::2] - B[::2]).mean())
+
+    def best_near(d):                 # 후보마다 ±3px 안에서 가장 잘 맞는 값
+        sc = [(e, dd) for dd in range(d - 3, d + 4) for e in [err(dd)] if e is not None]
+        return min(sc) if sc else None
+
+    cands = {0} | {a - b for a in prev_rows for b in cur_rows}
+    scored = [r for d in cands for r in [best_near(d)] if r is not None]
+    if not scored:
+        return 0, 999.0
+    e, d = min(scored)
+    return d, e
+
+
+def panel_sig(arr, S):
+    x0, y0, x1, y1 = (int(S.X(PANEL[0])), int(S.Y(PANEL[1])), int(S.X(PANEL[2])), int(S.Y(PANEL[3])))
+    return arr[y0:y1:4, x0:x1:4].astype(np.int16)
+
+
+def snap(y, rows, S):
+    near = [r for r in rows if abs(r - y) <= S.Y(16)]
+    return min(near, key=lambda r: abs(r - y)) if near else None
+
+
+# ================= 촬영 =================
+class Ctrl:
+    """촬영 상태. 웹 서버·GUI·촬영 스레드가 함께 쓴다."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.state, self.msg, self.count, self.session, self.remain = 'idle', '대기 중', 0, '', 0.0
+        self.test = False
+        self.root_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'captures')
+        self.stop_evt = threading.Event()
+        self.thread = None
+        self.use_drag = False
+        self.debug_path = ''
+
+    def status(self):
+        with self.lock:
+            return {'state': self.state, 'msg': self.msg, 'count': self.count, 'session': self.session,
+                    'remain': round(self.remain, 1), 'folder': self.session_dir() if self.session else self.root_dir,
+                    'test': self.test}
+
+    def set(self, **kw):
+        with self.lock:
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    def session_dir(self):
+        return os.path.join(self.root_dir, self.session)
+
+    def start(self, delay=START_DELAY, test=False):
+        with self.lock:
+            if self.thread and self.thread.is_alive():
+                return False, '이미 실행 중입니다'
+            self.stop_evt.clear()
+            user32.GetAsyncKeyState(STOP_KEY)   # 이전에 누른 F8 기록 지우기
+            self.session = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+            self.count, self.state, self.remain, self.test = 0, 'countdown', float(delay), test
+            self.msg = f'{delay}초 뒤에 ' + ('화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다')
+            self.thread = threading.Thread(target=self._run, args=(delay, test), daemon=True)
+            self.thread.start()
+        return True, 'ok'
+
+    def stop(self):
+        self.stop_evt.set()
+
+    def check_stop(self):
+        if self.stop_evt.is_set():
+            raise Stopped()
+        if user32.GetAsyncKeyState(STOP_KEY) & 0x8001:
+            raise Stopped()
+        x, y = cursor_pos()
+        if x <= 2 and y <= 2:
+            raise Stopped()
+
+    def sleep(self, sec):
+        end = time.time() + sec
+        while time.time() < end:
+            self.check_stop(); time.sleep(0.05)
+
+    def _run(self, delay, test):
+        try:
+            end = time.time() + delay
+            while time.time() < end:
+                self.check_stop()
+                self.set(remain=end - time.time())
+                time.sleep(0.1)
+            self.set(state='running', remain=0.0, msg='화면 분석 중' if test else '촬영 중')
+            if test:
+                msg = run_test(self)
+            else:
+                n, why = run_capture(self)
+                msg = f'{n}장 촬영 · {why}'
+            self.set(state='done', msg=msg)
+        except Stopped:
+            self.set(state='stopped', msg=f'중지했습니다 · {self.count}장 촬영')
+        except Exception as e:
+            traceback.print_exc()
+            self.set(state='error', msg=f'{e} · {self.count}장 촬영')
+
+    def save_shot(self, img):
+        d = self.session_dir(); os.makedirs(d, exist_ok=True)
+        with self.lock:
+            self.count += 1; n = self.count
+        img.save(os.path.join(d, f'{self.session}_{n:04d}.jpg'), 'JPEG', quality=JPEG_QUALITY, subsampling=0)
+        self.set(msg=f'촬영 중 · {n}장')
+
+    def list_files(self, session):
+        session = session or self.session
+        if not session:
+            sess = sorted(s for s in os.listdir(self.root_dir) if re.fullmatch(r'\d{8}_\d{6}', s)) if os.path.isdir(self.root_dir) else []
+            session = sess[-1] if sess else ''
+        if not re.fullmatch(r'\d{8}_\d{6}', session or ''):
+            return '', []
+        d = os.path.join(self.root_dir, session)
+        if not os.path.isdir(d):
+            return session, []
+        out = []
+        for f in sorted(os.listdir(d)):
+            if re.fullmatch(r'\d{8}_\d{6}_\d{4}\.(jpg|png)', f):
+                st = os.stat(os.path.join(d, f))
+                out.append({'name': f, 'size': st.st_size, 'mtime': int(st.st_mtime * 1000)})
+        return session, out
+
+
+def scroll_once(ctrl, S, down):
+    mx = S.X(G_LEFT + 4.5 * G_PITCH_X)
+    my = S.Y((G_TOP + G_BOTTOM) / 2)
+    if ctrl.use_drag:
+        drag(mx, my, -S.Y(G_PITCH_Y) if down else S.Y(G_PITCH_Y))
+    else:
+        wheel(mx, my, down)
+
+
+def next_row(ctrl, S, arr, yb):
+    """다음 줄을 목록 맨 위로 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환"""
+    top, bot, tol = S.Y(G_TOP), S.Y(G_BOTTOM), S.Y(6)
+    rows = find_rows(arr, S)
+    ny = yb + S.Y(G_PITCH_Y)
+    ny = snap(ny, rows, S) or ny
+    flips, last_dir, tried_drag = 0, 0, False
+    for _ in range(16):
+        ctrl.check_stop()
+        ntop = ny - S.Y(G_CARD_H)
+        visible = ntop >= top - tol and ny <= bot + tol
+        if visible and (ntop - top < S.Y(G_PITCH_Y) * 0.5 or flips >= 2):
+            break
+        down = not (ntop < top - tol)      # 다음 줄이 위로 잘렸으면 다시 올린다
+        dirn = 1 if down else -1
+        if last_dir and dirn != last_dir:
+            flips += 1
+        last_dir = dirn
+        prev, prev_rows = arr, rows
+        scroll_once(ctrl, S, down)
+        ctrl.sleep(SCROLL_WAIT)
+        _, arr = grab()
+        rows = find_rows(arr, S)
+        d, _ = est_shift(prev, arr, prev_rows, rows, S)
+        if abs(d) < 2:
+            if down and not ctrl.use_drag and not tried_drag:
+                ctrl.use_drag = tried_drag = True    # 휠이 먹지 않으면 끌기로 시도
+                continue
+            if down and tried_drag:
+                ctrl.use_drag = False
+            break                                   # 더 내려가지 않음 = 목록 끝
+        ny -= d
+        ny = snap(ny, rows, S) or ny
+    rows = find_rows(arr, S)
+    s = snap(ny, rows, S)
+    if s is None:
+        return None, arr, '다음 줄이 없어 목록 끝까지 찍었습니다'
+    if not (s - S.Y(G_CARD_H) >= top - tol and s <= bot + tol):
+        return None, arr, '다음 줄을 화면 안으로 옮기지 못해 멈췄습니다 (스크롤 설정 확인)'
+    return s, arr, ''
+
+
+def run_capture(ctrl):
+    img, arr = grab()
+    S = Screen(img)
+    if abs(S.W / S.H - 16 / 9) > 0.03:
+        raise RuntimeError(f'화면 비율이 16:9가 아닙니다 ({S.W}x{S.H}). 게임을 주 모니터 전체 화면으로 띄우세요')
+    rows = [y for y in find_rows(arr, S) if y - S.Y(G_CARD_H) >= S.Y(G_TOP) - S.Y(6) and y <= S.Y(G_BOTTOM) + S.Y(6)]
+    if not rows:
+        raise RuntimeError('기질 줄을 찾지 못했습니다. 귀중품 창고 › 무기 기질 화면인지 확인하고 "화면 분석 테스트"를 해 보세요')
+    yb, row_no = rows[0], 0
+    last = panel_sig(arr, S)
+    while True:
+        row_no += 1
+        for col in range(G_COLS):
+            ctrl.check_stop()
+            color, _ = card_color(arr, S, col, yb)
+            if color != 'yellow':
+                if color == 'purple':
+                    return ctrl.count, '보라색(4성) 기질이 나와 멈췄습니다'
+                if color == 'none':
+                    return ctrl.count, '목록 끝까지 찍었습니다'
+                return ctrl.count, f'{row_no}번째 줄 {col + 1}번째 칸이 노란색이 아니라서({color}) 멈췄습니다'
+            cx = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2)
+            cy = yb - S.Y(G_CARD_H * 0.56)
+            click(cx, cy)
+            ctrl.sleep(CLICK_WAIT)
+            img, arr = grab()
+            t0 = time.time()
+            while np.abs(panel_sig(arr, S) - last).mean() < 0.8 and time.time() - t0 < PANEL_WAIT:
+                ctrl.sleep(0.1)
+                img, arr = grab()
+            last = panel_sig(arr, S)
+            ctrl.save_shot(img)
+            if ctrl.count >= MAX_SHOTS:
+                return ctrl.count, f'최대 {MAX_SHOTS}장에 도달했습니다'
+        ny, arr, why = next_row(ctrl, S, arr, yb)
+        if ny is None:
+            return ctrl.count, why
+        yb = ny
+
+
+def run_test(ctrl):
+    """지금 화면에서 찾은 줄·색·누를 위치를 그림으로 저장한다."""
+    img, arr = grab()
+    S = Screen(img)
+    rows = find_rows(arr, S)
+    dbg = img.copy(); dr = ImageDraw.Draw(dbg)
+    top, bot = S.Y(G_TOP), S.Y(G_BOTTOM)
+    dr.rectangle([S.X(G_LEFT), top, S.X(G_LEFT + 8 * G_PITCH_X + G_CARD_W), bot], outline=(0, 255, 255), width=2)
+    lines = []
+    for r, yb in enumerate(rows):
+        full = yb - S.Y(G_CARD_H) >= top - S.Y(6) and yb <= bot + S.Y(6)
+        names = []
+        for col in range(G_COLS):
+            c, rgb = card_color(arr, S, col, yb)
+            names.append(c)
+            xl = S.X(G_LEFT + col * G_PITCH_X)
+            box = [xl, yb - S.Y(G_CARD_H), xl + S.X(G_CARD_W), yb]
+            dr.rectangle(box, outline=(0, 255, 0) if c == 'yellow' else (255, 0, 255) if c == 'purple' else (255, 0, 0), width=3 if full else 1)
+            cx, cy = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2), yb - S.Y(G_CARD_H * 0.56)
+            dr.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(255, 0, 0))
+        lines.append(f'{r + 1}줄(y={yb}{", 전체 보임" if full else ", 잘림"}): ' + ' '.join(names))
+    wx0, wy0 = S.X(1553), S.Y(875)
+    dr.rectangle([wx0, wy0, wx0 + S.X(312), wy0 + S.Y(85)], outline=(255, 255, 0), width=2)
+    d = os.path.join(ctrl.root_dir, 'test'); os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, 'test_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S') + '.png')
+    dbg.save(path)
+    ctrl.debug_path = path
+    summary = f'화면 {S.W}x{S.H} · 줄 {len(rows)}개 찾음\n' + '\n'.join(lines[:7])
+    print(summary)
+    return summary
+
+
+# ================= 웹 연결 =================
+class Handler(BaseHTTPRequestHandler):
+    ctrl = None
+
+    def _cors(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Allow-Methods', 'GET, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', '*')
+        self.send_header('Cache-Control', 'no-store')
+
+    def do_OPTIONS(self):
+        self.send_response(204); self._cors(); self.end_headers()
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+        self.send_response(code); self._cors()
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body))); self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path); q = parse_qs(u.query)
+        g = lambda k: q.get(k, [''])[0]
+        c = self.ctrl
+        if u.path == '/status':
+            return self._json(c.status())
+        if u.path == '/start':
+            try:
+                delay = max(3, min(60, int(g('delay') or START_DELAY)))
+            except ValueError:
+                delay = START_DELAY
+            ok, msg = c.start(delay)
+            return self._json(dict(c.status(), ok=ok, msg=msg if not ok else c.status()['msg']))
+        if u.path == '/stop':
+            c.stop(); return self._json({'ok': True})
+        if u.path == '/list':
+            s, files = c.list_files(g('session'))
+            return self._json({'session': s, 'files': files})
+        if u.path == '/file':
+            s, name = g('session'), g('name')
+            if not re.fullmatch(r'\d{8}_\d{6}', s) or not re.fullmatch(r'\d{8}_\d{6}_\d{4}\.(jpg|png)', name):
+                return self._json({'error': 'bad name'}, 400)
+            p = os.path.join(c.root_dir, s, name)
+            if not os.path.isfile(p):
+                return self._json({'error': 'not found'}, 404)
+            with open(p, 'rb') as f:
+                data = f.read()
+            self.send_response(200); self._cors()
+            self.send_header('Content-Type', 'image/jpeg' if name.endswith('.jpg') else 'image/png')
+            self.send_header('Content-Length', str(len(data))); self.end_headers()
+            self.wfile.write(data); return
+        return self._json({'error': 'not found'}, 404)
+
+    def log_message(self, *a):
+        pass
+
+
+# ================= 창 =================
+class App:
+    def __init__(self, ctrl):
+        self.ctrl = ctrl
+        self.root = tk.Tk()
+        self.root.title(APP_TITLE)
+        self.root.resizable(False, False)
+        f = tk.Frame(self.root, padx=14, pady=12); f.pack()
+        tk.Label(f, text='귀중품 창고 › 무기 기질 화면(목록 맨 위)을 띄운 뒤 시작하세요.\n노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춥니다. 멈추기: F8',
+                 justify='left').pack(anchor='w')
+        row = tk.Frame(f); row.pack(anchor='w', pady=(10, 4))
+        tk.Button(row, text=f'시작 ({START_DELAY}초 뒤)', width=14, command=self.start).pack(side='left')
+        tk.Button(row, text='중지 (F8)', width=10, command=ctrl.stop).pack(side='left', padx=6)
+        tk.Button(row, text='화면 분석 테스트', command=self.test).pack(side='left')
+        row2 = tk.Frame(f); row2.pack(anchor='w', pady=4)
+        tk.Button(row2, text='저장 폴더 열기', command=self.open_dir).pack(side='left')
+        tk.Button(row2, text='저장 폴더 바꾸기', command=self.pick_dir).pack(side='left', padx=6)
+        self.dir_lbl = tk.Label(f, text='', fg='#555', justify='left', wraplength=460); self.dir_lbl.pack(anchor='w')
+        self.st_lbl = tk.Label(f, text='', justify='left', wraplength=460, font=('Malgun Gothic', 10, 'bold')); self.st_lbl.pack(anchor='w', pady=(8, 0))
+        self.web_lbl = tk.Label(f, text='', fg='#555', justify='left'); self.web_lbl.pack(anchor='w', pady=(6, 0))
+        self.notice = None
+        self.prev = 'idle'
+        self.root.after(150, self.poll)
+
+    def start(self):
+        ok, msg = self.ctrl.start(START_DELAY)
+        if not ok:
+            messagebox.showwarning(APP_TITLE, msg)
+
+    def test(self):
+        ok, msg = self.ctrl.start(5, test=True)
+        if not ok:
+            messagebox.showwarning(APP_TITLE, msg)
+
+    def open_dir(self):
+        os.makedirs(self.ctrl.root_dir, exist_ok=True); os.startfile(self.ctrl.root_dir)
+
+    def pick_dir(self):
+        d = filedialog.askdirectory(initialdir=self.ctrl.root_dir)
+        if d:
+            self.ctrl.set(root_dir=d)
+
+    def show_notice(self, sec, test):
+        if self.notice is None:
+            n = tk.Toplevel(self.root)
+            n.overrideredirect(True); n.attributes('-topmost', True)
+            n.configure(bg='#FFE400')
+            self.n_lbl = tk.Label(n, bg='#FFE400', fg='#111', font=('Malgun Gothic', 16, 'bold'), padx=24, pady=14, justify='center')
+            self.n_lbl.pack()
+            self.notice = n
+        what = '화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다'
+        self.n_lbl.config(text=f'{max(0, int(sec + 0.99))}초 뒤에 {what}\n게임의 귀중품 창고 › 무기 기질 목록을 맨 위로 올려 두세요\n멈추기: F8')
+        self.notice.update_idletasks()
+        w = self.notice.winfo_width(); sw = self.notice.winfo_screenwidth()
+        self.notice.geometry(f'+{(sw - w) // 2}+40')
+
+    def hide_notice(self):
+        if self.notice is not None:
+            self.notice.destroy(); self.notice = None
+
+    def poll(self):
+        st = self.ctrl.status()
+        s = st['state']
+        self.dir_lbl.config(text='저장 폴더: ' + self.ctrl.root_dir)
+        names = {'idle': '대기', 'countdown': '곧 시작', 'running': '진행 중', 'done': '완료', 'stopped': '중지됨', 'error': '오류'}
+        self.st_lbl.config(text=f'[{names.get(s, s)}] {st["msg"]}', fg='#c00' if s == 'error' else '#111')
+        if s == 'countdown':
+            if self.prev != 'countdown':
+                self.root.withdraw()            # 창이 게임 화면을 가리지 않게
+            self.show_notice(st['remain'], st['test'])
+        else:
+            self.hide_notice()
+        if s in ('done', 'stopped', 'error') and self.prev in ('countdown', 'running'):
+            self.root.deiconify(); self.root.lift(); self.root.bell()
+            if st['test'] and s == 'done' and self.ctrl.debug_path:
+                try:
+                    os.startfile(self.ctrl.debug_path)
+                except Exception:
+                    pass
+        self.prev = s
+        self.root.after(150, self.poll)
+
+
+def main():
+    ctrl = Ctrl()
+    os.makedirs(ctrl.root_dir, exist_ok=True)
+    Handler.ctrl = ctrl
+    app = App(ctrl)
+    try:
+        srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        app.web_lbl.config(text=f'웹페이지 연결 대기 중: http://127.0.0.1:{PORT}  (이 창을 켜 둔 채 사이트의 "시작"을 눌러도 됩니다)')
+    except OSError as e:
+        app.web_lbl.config(text=f'웹 연결을 열지 못했습니다 (포트 {PORT} 사용 중?): {e}\n이 창의 버튼으로만 촬영할 수 있습니다.', fg='#c00')
+    app.root.mainloop()
+
+
+if __name__ == '__main__':
+    main()

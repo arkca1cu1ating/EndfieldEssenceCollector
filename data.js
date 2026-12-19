@@ -1,5 +1,5 @@
 'use strict';
-/* ================= v7: 게임 데이터 불러오기 =================
+/* ================= 게임 데이터 불러오기 =================
    무기 목록: data/weapons.json   [{ "star": 6, "name": "무기 이름", "essence": "민공방" }, ...]
    응집점:   data/sites.json     [{ "place": "무릉", "name": "청파채", "attr": "속성 8글자", "skill": "스킬 8글자" }, ...]
    무기 사진: images/weapons/무기 이름.png (.webp, .jpg도 가능)
@@ -114,11 +114,13 @@ async function loadGameData() {
     try { SITE_REGIONS = parseSiteData(sr.value, msgs); okS = true; } catch (e) { msgs.push(e.message); }
   } else msgs.push(sr.reason.message + fileHint);
   Object.assign(dataState, { status: okW && okS ? 'ok' : 'err', wOk: okW, msgs, weapons: db.weapons.length, at: new Date() });
+  // 무기 목록보다 먼저 스캔한 기질의 장착 무기 반영
+  if (okW && typeof applyPendingEquips === 'function') applyPendingEquips();
   IMG_OK.clear(); IMG_MISS.clear();
   save(); render();
   if (okW) { await probeImages(); render(); }
 }
-/* ---------- 6. 게임 데이터 패널 ---------- */
+/* ---------- 게임 데이터 패널 ---------- */
 function renderData() {
   const box = $('dataPanel'); if (!box) return;
   const st = dataState, sites = SITE_REGIONS.reduce((s, r) => s + r.sites.length, 0);

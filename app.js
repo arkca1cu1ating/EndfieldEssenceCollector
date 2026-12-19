@@ -22,7 +22,8 @@ const LAYOUTS = {
     name: [[1504, 361, 256, 28], [1504, 417, 256, 28], [1504, 474, 256, 28]],
     num:  [[1818, 387, 50, 27], [1818, 443, 50, 27], [1818, 499, 50, 27]],
     pip:  [[1490, 400, 175], [1490, 456, 175], [1490, 512, 175]], // [x, centerY, w]
-    thumb: [1480, 350, 410, 180]
+    thumb: [1480, 350, 410, 180],
+    wpn:  [1553, 875, 312, 85]   // 오른쪽 아래 "무기 이름 / 장착 완료"
   },
   B: { // 기질 식각 화면 (큰 회색 막대 3개)
     label: '식각',
@@ -36,7 +37,8 @@ const LAYOUTS = {
 // weapons는 data/weapons.json에서 채움 (저장 안 함). log = 교체 안내, lowCost = 파밍 3·4순위 기준
 let db = { items: [], seen: {}, nextId: 1, weapons: [], equips: {}, siteOff: {}, goal: 1, log: [], lowCost: 1000 };
 const thumbs = new Map();     // id -> dataURL (세션 한정)
-let pool = [];                // [{kor, num}]
+const wthumbs = new Map();    // id -> 장착 무기 영역 dataURL (세션 한정)
+let pool = [];                // [{kor, num, wpn}]
 let cancelFlag = false;
 let busy = false;
 const $ = id => document.getElementById(id);
@@ -135,6 +137,54 @@ function matchName(text, setIdx) {
   }
   return { idx: best.idx, exact, fail: best.r > 0.6 };
 }
+/* ================= 장착 무기 판별 =================
+   창고 화면 오른쪽 아래에 "무기 이름 / 장착 완료"가 보이면 그 무기에 끼워진 기질이다.
+   한글은 자모, 영문·숫자는 글자 단위로 무기 이름과 비교한다. (J.E.T. → JET) */
+const wTok = s => { const out = []; for (const ch of String(s)) { if (/[가-힣]/.test(ch)) out.push(...toJamo(ch)); else if (/[A-Za-z0-9]/.test(ch)) out.push(ch.toUpperCase()); } return out; };
+const DONE_TOK = toJamo('장착완료');
+function matchWeapon(text) {
+  const lines = String(text || '').split(/\n/).map(l => l.trim()).filter(l => wTok(l).length);
+  const res = { name: '', sure: false, equipped: false, line: '' };
+  if (!lines.length) return res;
+  res.equipped = lines.some(l => /완료|장착/.test(l) || lev(wTok(l), DONE_TOK) <= 3);
+  if (!db.weapons.length) return res;
+  const scored = db.weapons.map(w => {
+    const nt = wTok(w.name); let best = { r: 9, line: '' };
+    for (const l of lines) { const r = lev(wTok(l), nt) / Math.max(1, nt.length); if (r < best.r) best = { r, line: l }; }
+    return { w, ...best };
+  }).sort((a, b) => a.r - b.r);
+  const b = scored[0], s = scored[1] || { r: 9 };
+  res.line = b.line;
+  if (b.r <= 0.45) { res.name = b.w.name; res.sure = b.r <= 0.3 && s.r - b.r >= 0.15; }
+  return res;
+}
+/* 스캔한 기질의 장착 무기 판정. it.wn = 무기 이름, it.why = 확인이 필요한 이유 */
+function judgeWeapon(it, text) {
+  delete it.why; delete it.wn; delete it.wq;
+  if (!text) return;
+  if (!db.weapons.length) { it.wq = 1; return; }     // 무기 목록을 불러온 뒤 다시 판정
+  const m = matchWeapon(text);
+  if (!m.equipped) return;
+  if (!m.name) { it.st = 'check'; it.why = '장착 완료 표시는 있지만 무기 이름을 읽지 못했습니다. 아래에서 무기를 고르세요.'; return; }
+  it.wn = m.name;
+  if (!m.sure) { it.st = 'check'; it.why = `장착 무기 이름이 불확실합니다: "${m.line}" → ${m.name}?`; }
+}
+/* 판정한 무기에 기질을 끼운다. 그 무기에 있던 다른 기질은 빠진다 */
+function applyScanEquip(it) {
+  if (!it || !it.wn || it.st === 'check') return 0;
+  const w = db.weapons.find(x => x.name === it.wn);
+  if (!w) return 0;
+  if (!patMatch(w.pattern, it.c)) { it.st = 'check'; it.why = `인식한 무기 ${w.name}의 필요 기질(${w.pattern})과 맞지 않습니다`; return 0; }
+  db.weapons.forEach(x => { if (x.equip === it.id) x.equip = null; });
+  w.equip = it.id; delete it.why;
+  return 1;
+}
+/* 무기 목록을 불러오기 전에 스캔한 기질의 장착 정보를 반영 (data.js에서 호출) */
+function applyPendingEquips() {
+  let n = 0;
+  for (const it of db.items) if (it.wq && it.ocr) { judgeWeapon(it, it.ocr.w); if (applyScanEquip(it)) n++; }
+  if (n) toast(`스캔에서 읽은 장착 정보 ${n}개를 반영했습니다`);
+}
 /* ================= 이미지 처리 ================= */
 function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, w); c.height = Math.max(1, h); return c; }
 function regionLum(bmp, r, sx, sy) {
@@ -225,51 +275,72 @@ async function processFile(file, eng) {
       const alt = await analyze(bmp, key === 'A' ? 'B' : 'A', eng, sx, sy);
       if (alt.score > res.score) res = alt;
     }
+    // 창고 화면이면 오른쪽 아래의 장착 무기 이름도 읽는다
+    let wText = '';
+    if (res.key === 'A' && eng.wpn) {
+      const wr = await eng.wpn.recognize(prepCrop(bmp, LAYOUTS.A.wpn, sx, sy, 2.5));
+      wText = (wr.data.text || '').trim();
+    }
     const allGood = ratioOk && res.lines.every(l => l.exact && l.lvOk);
     const item = {
       id: db.nextId++, c: res.lines.map(l => l.idx), l: res.lines.map(l => l.lv), src: file.name, fk: fkey,
       st: allGood ? 'ok' : 'check', t: Date.now(),
-      ocr: { k: res.key, r: ratioOk ? 1 : 0, lines: res.lines.map(l => [l.nameText, l.numText, l.pips]) } // 다시 판별용 원문
+      ocr: { k: res.key, r: ratioOk ? 1 : 0, lines: res.lines.map(l => [l.nameText, l.numText, l.pips]), w: wText } // 다시 판별용 원문
     };
+    judgeWeapon(item, wText);
     db.items.push(item);
     db.seen[fkey] = 1;
     thumbs.set(item.id, makeThumb(bmp, LAYOUTS[res.key].thumb, sx, sy));
+    if (res.key === 'A' && (item.wn || item.why)) wthumbs.set(item.id, makeThumb(bmp, LAYOUTS.A.wpn, sx, sy));
+    if (applyScanEquip(item)) item._eq = 1;
     return item;
   } finally { bmp.close && bmp.close(); }
 }
-const ocrText = i => i.ocr ? `[${LAYOUTS[i.ocr.k] ? LAYOUTS[i.ocr.k].label : '?'}] ` + i.ocr.lines.map(l => `${l[0] || '?'} / ${l[1] || '?'} (눈금 ${l[2]})`).join(' · ') + (i.ocr.r ? '' : ' · 16:9 아님') : '';
+const ocrText = i => i.ocr ? `[${LAYOUTS[i.ocr.k] ? LAYOUTS[i.ocr.k].label : '?'}] ` + i.ocr.lines.map(l => `${l[0] || '?'} / ${l[1] || '?'} (눈금 ${l[2]})`).join(' · ') + (i.ocr.r ? '' : ' · 16:9 아님') + (i.ocr.w ? ` · 무기 칸: ${i.ocr.w.replace(/\s*\n\s*/g, ' / ')}` : '') : '';
 /* 저장된 OCR 원문으로 다시 판별 (새 판별 규칙 적용) */
 function rematch(it) {
   if (!it.ocr) return false;
   const lines = it.ocr.lines.map((l, i) => judgeLine(i, l[0] || '', l[1] || '', l[2] || 0));
   it.c = lines.map(l => l.idx); it.l = lines.map(l => l.lv);
   it.st = it.ocr.r && lines.every(l => l.exact && l.lvOk) ? 'ok' : 'check';
+  judgeWeapon(it, it.ocr.w || '');
+  applyScanEquip(it);
   return true;
 }
 /* ================= OCR 엔진 ================= */
+/* 장착 무기 칸에 나올 수 있는 글자: 무기 이름 + "장착 완료" */
+const wpnWhitelist = () => db.weapons.length ? [...new Set((db.weapons.map(w => w.name).join('') + '장착완료').replace(/\s/g, ''))].join('') + ' ' : '';
 async function ensurePool(n) {
   if (!window.Tesseract) throw new Error('tesseract.js를 불러오지 못했습니다 (인터넷 연결 확인)');
-  if (pool.length === n) return;
-  for (const p of pool) { await p.kor.terminate(); await p.num.terminate(); }
-  pool = [];
-  const st = $('engineStatus'); st.className = 'badge'; st.textContent = 'OCR 엔진 로딩 중… (최초 1회 언어 데이터 다운로드)';
-  for (let i = 0; i < n; i++) {
-    const kor = await Tesseract.createWorker('kor');
-    await kor.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: KOR_WHITELIST, preserve_interword_spaces: '1' });
-    const num = await Tesseract.createWorker('eng');
-    await num.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '+0123456789' });
-    pool.push({ kor, num });
+  if (pool.length !== n) {
+    for (const p of pool) { await p.kor.terminate(); await p.num.terminate(); await p.wpn.terminate(); }
+    pool = [];
+    const st = $('engineStatus'); st.className = 'badge'; st.textContent = 'OCR 엔진 로딩 중… (최초 1회 언어 데이터 다운로드)';
+    for (let i = 0; i < n; i++) {
+      const kor = await Tesseract.createWorker('kor');
+      await kor.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: KOR_WHITELIST, preserve_interword_spaces: '1' });
+      const num = await Tesseract.createWorker('eng');
+      await num.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '+0123456789' });
+      const wpn = await Tesseract.createWorker('kor');
+      await wpn.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+      pool.push({ kor, num, wpn, wl: null });
+    }
+    st.className = 'badge ready'; st.textContent = `OCR 준비됨 (작업자 ${n})`;
   }
-  st.className = 'badge ready'; st.textContent = `OCR 준비됨 (작업자 ${n})`;
+  // 무기 목록이 바뀌었으면 무기 칸 글자 제한도 바꾼다
+  const wl = wpnWhitelist();
+  for (const p of pool) if (p.wl !== wl) { await p.wpn.setParameters({ tessedit_char_whitelist: wl }); p.wl = wl; }
 }
-async function runFiles(fileList) {
+/* opts.prefix: 진행 표시 앞에 붙일 글, opts.silent: 끝난 뒤 알림 생략. 처리 결과 개수를 돌려준다 */
+async function runFiles(fileList, opts = {}) {
   const files = [...fileList].filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|webp|bmp)$/i.test(f.name));
-  if (!files.length) return toast('이미지 파일이 없습니다');
-  if (busy) return toast('이미 처리 중입니다');
+  const res = { added: 0, skipped: 0, failed: 0, equipped: 0 };
+  if (!files.length) { if (!opts.silent) toast('이미지 파일이 없습니다'); return res; }
+  if (busy) { toast('이미 처리 중입니다'); return null; }
   busy = true; cancelFlag = false;
   $('progressWrap').classList.remove('hidden');
-  let done = 0, added = 0, skipped = 0, failed = 0;
-  const upd = () => { $('progressBar').style.width = (done / files.length * 100) + '%'; $('progressText').textContent = `${done} / ${files.length} 처리 · 추가 ${added} · 건너뜀 ${skipped} · 실패 ${failed}`; };
+  let done = 0;
+  const upd = () => { $('progressBar').style.width = (done / files.length * 100) + '%'; $('progressText').textContent = `${opts.prefix || ''}${done} / ${files.length} 처리 · 추가 ${res.added} · 건너뜀 ${res.skipped} · 실패 ${res.failed} · 장착 인식 ${res.equipped}`; };
   upd();
   try {
     await ensurePool(+$('concurrency').value);
@@ -277,8 +348,12 @@ async function runFiles(fileList) {
     await Promise.all(pool.map(async eng => {
       while (!cancelFlag && idx < files.length) {
         const f = files[idx++];
-        try { const r = await processFile(f, eng); if (r === 'skip') skipped++; else { added++; if (r.st === 'ok') noteNew([r], true); } }
-        catch (e) { console.error(f.name, e); failed++; }
+        try {
+          const r = await processFile(f, eng);
+          if (r === 'skip') res.skipped++;
+          else { res.added++; if (r._eq) { res.equipped++; delete r._eq; } if (r.st === 'ok') noteNew([r], true); }
+        }
+        catch (e) { console.error(f.name, e); res.failed++; }
         done++; upd();
         if (done % 10 === 0) { save(); render(); }
       }
@@ -287,7 +362,9 @@ async function runFiles(fileList) {
     console.error(e); $('engineStatus').className = 'badge err'; $('engineStatus').textContent = 'OCR 오류'; toast(e.message);
   }
   busy = false; save(); render();
-  toast(cancelFlag ? '중단했습니다' : `완료: ${added}개 추가` + (skipped ? ` · ${skipped}개는 이미 처리한 파일이라 건너뜀` : ''));
+  res.cancelled = cancelFlag;
+  if (!opts.silent) toast(cancelFlag ? '중단했습니다' : `완료: ${res.added}개 추가` + (res.equipped ? ` · 장착 인식 ${res.equipped}개` : '') + (res.skipped ? ` · ${res.skipped}개는 이미 처리한 파일이라 건너뜀` : ''));
+  return res;
 }
 /* ================= 무기 ================= */
 const PAT_RE = new RegExp(`^[${SETS[0]}-][${SETS[1]}-][${SETS[2]}-]$`);
@@ -460,6 +537,9 @@ function selHTML(setIdx, val, opt = {}) {
 const lvHTML = (v, pos) => `<input type="number" min="1" max="${MAXLV[pos]}" value="${v}" data-lv="${pos}" aria-label="${pos + 1}번째 레벨 (최대 ${MAXLV[pos]})">`;
 const essHTML = i => `<span class="ess">${codeStr(i.c)} ${i.l.join('')}</span> <span class="hint">(남은 ${remCost(i.l)})</span>`;
 const USE_LABEL = { equip: '장착', rec: '장착 추천', keep: '도감 보관', drop: '초과 (버릴 것)', check: '확인 필요' };
+/* 확인 필요 카드의 장착 무기 선택 */
+const wpnSelHTML = sel => `<label class="rv-w">장착 무기 <select data-wpn aria-label="장착 무기">
+  <option value="">없음 (끼워져 있지 않음)</option>${db.weapons.slice().sort((a, b) => a.name.localeCompare(b.name, 'ko')).map(w => `<option value="${esc(w.name)}"${w.name === sel ? ' selected' : ''}>${esc(w.name)} · ${esc(w.pattern)}</option>`).join('')}</select></label>`;
 function render() {
   const plan = buildPlan();
   renderReview();
@@ -478,9 +558,12 @@ function renderReview() {
   $('reviewList').innerHTML = checks.slice(0, 200).map(i => `
     <div class="rv" data-id="${i.id}">
       ${thumbs.has(i.id) ? `<img src="${thumbs.get(i.id)}" alt="스킬 영역 미리보기">` : ''}
+      ${wthumbs.has(i.id) ? `<img class="rv-wimg" src="${wthumbs.get(i.id)}" alt="장착 무기 영역 미리보기">` : ''}
       <div class="src">${esc(i.src || '(직접 입력/복원)')}</div>
       ${i.ocr ? `<div class="ocr">OCR: ${esc(ocrText(i))}</div>` : ''}
+      ${i.why ? `<div class="why">${esc(i.why)}</div>` : ''}
       <div class="row">${[0, 1, 2].map(p => selHTML(p, i.c[p]) + lvHTML(i.l[p], p)).join('')}</div>
+      <div class="row" style="margin-top:6px">${wpnSelHTML(i.wn || '')}</div>
       <div class="row" style="margin-top:6px">
         <button class="btn small primary" data-act="approve" type="button">확인</button>
         <button class="btn small danger" data-act="del" type="button">삭제</button>
@@ -663,7 +746,7 @@ const byId = id => db.items.find(i => i.id === id);
 /* 기질 삭제: 장착 해제. keepSeen이 아니면 해당 이미지의 처리 기록도 삭제(다시 스캔 가능) */
 function removeItem(id, keepSeen) {
   const it = byId(id);
-  db.items = db.items.filter(i => i.id !== id); thumbs.delete(id);
+  db.items = db.items.filter(i => i.id !== id); thumbs.delete(id); wthumbs.delete(id);
   db.weapons.forEach(w => { if (w.equip === id) w.equip = null; });
   if (!keepSeen && it && it.fk && !db.items.some(i => i.fk === it.fk)) delete db.seen[it.fk];
 }
@@ -671,7 +754,17 @@ function afterEdit(it) {
   const w = db.weapons.find(w => w.equip === it.id);
   if (w && !patMatch(w.pattern, it.c)) { w.equip = null; toast(`${w.name}의 필요 기질과 맞지 않아 장착 해제했습니다`); }
 }
-/* 수동 입력 기질 추가 (07. 직접 추가와 04. 무기 카드에서 공통 사용) */
+/* 확인 필요 카드의 "확인": 기질·수치·장착 무기를 반영 */
+function approveCard(card, it) {
+  Object.assign(it, readRow(card), { st: 'ok' });
+  const sel = card.querySelector('select[data-wpn]');
+  delete it.why; delete it.wq;
+  if (sel) { if (sel.value) it.wn = sel.value; else delete it.wn; }
+  afterEdit(it);
+  if (it.wn && !applyScanEquip(it)) { toast(it.why || '장착 무기를 반영하지 못했습니다'); return false; }
+  return true;
+}
+/* 수동 입력 기질 추가 (01. 직접 입력과 04. 무기 카드에서 공통 사용) */
 function addManual(c, l) {
   const it = { id: db.nextId++, c, l, src: '', st: 'ok', t: Date.now() };
   db.items.push(it);
@@ -689,6 +782,7 @@ function init() {
   $('weaponSearch').addEventListener('input', render);
   document.querySelectorAll('input[name=goal]').forEach(r => r.addEventListener('change', () => { db.goal = +r.value; save(); render(); }));
   if (typeof initFarm === 'function') initFarm();
+  if (typeof initCapture === 'function') initCapture();
   $('btnReloadData').addEventListener('click', () => { if (typeof loadGameData === 'function') loadGameData().then(() => toast('데이터를 다시 불러왔습니다')); });
   $('fileInput').addEventListener('change', e => { runFiles(e.target.files); e.target.value = ''; });
   $('dirInput').addEventListener('change', e => { runFiles(e.target.files); e.target.value = ''; });
@@ -704,15 +798,15 @@ function init() {
   $('reviewList').addEventListener('click', e => {
     const btn = e.target.closest('button'); if (!btn) return;
     const card = btn.closest('.rv'), id = +card.dataset.id, it = byId(id); if (!it) return;
-    if (btn.dataset.act === 'approve') { Object.assign(it, readRow(card), { st: 'ok' }); afterEdit(it); noteNew([it], false); }
+    if (btn.dataset.act === 'approve') { if (approveCard(card, it)) noteNew([it], false); }
     else if (btn.dataset.act === 'del') removeItem(id);
     save(); render();
   });
   $('approveAll').addEventListener('click', () => {
-    const done = [];
-    document.querySelectorAll('#reviewList .rv').forEach(card => { const it = byId(+card.dataset.id); if (it) { Object.assign(it, readRow(card), { st: 'ok' }); afterEdit(it); done.push(it); } });
+    const done = []; let fail = 0;
+    document.querySelectorAll('#reviewList .rv').forEach(card => { const it = byId(+card.dataset.id); if (it) { if (approveCard(card, it)) done.push(it); else fail++; } });
     noteNew(done, true); save(); render();
-    toast(`${done.length}개 확인 · 결과는 교체 안내에 표시`);
+    toast(`${done.length}개 확인 · 결과는 교체 안내에 표시` + (fail ? ` · 무기 기질이 맞지 않는 ${fail}개는 남겨 둠` : ''));
   });
   $('rematchAll').addEventListener('click', () => {
     const checks = db.items.filter(i => i.st === 'check');
@@ -792,7 +886,7 @@ function init() {
     const key = db.items.length ? makeKey() : '';
     const idx = new Map(db.items.map((i, n) => [i.id, n]));
     const data = {
-      app: 'essence-scanner', version: 9, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
+      app: 'essence-scanner', version: 10, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
       items: db.items.map(i => ({ c: codeStr(i.c), l: i.l.join(''), st: i.st, src: i.src || '' })),
       // 장착 정보만 이름 기준으로 저장 (무기 목록·사진은 data/·images/ 폴더에서 관리)
       weapons: (syncEquips(), Object.entries(db.equips)).filter(([, id]) => idx.has(id)).map(([name, id]) => ({ name, equip: idx.get(id) })),
@@ -805,7 +899,7 @@ function init() {
   const restoreKey = (text, replace) => {
     try {
       const { items, equips } = decodeKey(text);
-      if (replace) { db.items = []; db.seen = {}; thumbs.clear(); db.weapons.forEach(w => { w.equip = null; }); }
+      if (replace) { db.items = []; db.seen = {}; thumbs.clear(); wthumbs.clear(); db.weapons.forEach(w => { w.equip = null; }); }
       const newIds = items.map(i => { const id = db.nextId++; db.items.push({ id, c: i.c, l: i.l, src: '', st: 'ok', t: Date.now() }); return id; });
       let eqOk = 0;
       for (const e of equips) {
@@ -822,7 +916,7 @@ function init() {
       .filter(x => x.c.every(v => v >= 0));
     const eqList = (data.weapons || []).filter(w => w && w.name && w.equip != null);
     if (!confirm(`백업 파일로 기질 목록을 교체합니다.\n기질 ${items.length}개 · 장착 ${eqList.length}개\n(무기 목록은 data/weapons.json을 그대로 씁니다)\n계속할까요?`)) return;
-    db.items = []; db.seen = {}; thumbs.clear();
+    db.items = []; db.seen = {}; thumbs.clear(); wthumbs.clear();
     const ids = items.map(x => { const id = db.nextId++; db.items.push(Object.assign({ id, t: Date.now() }, x)); return id; });
     db.equips = {};
     for (const w of eqList) if (ids[w.equip] != null) db.equips[w.name] = ids[w.equip];
@@ -851,7 +945,7 @@ function init() {
   $('clearAll').addEventListener('click', () => {
     if (!confirm('모든 기질, 장착 상태, 이미지 처리 기록을 삭제할까요? (무기 목록은 유지됩니다)')) return;
     db.items = []; db.seen = {}; db.log = []; db.weapons.forEach(w => { w.equip = null; });
-    thumbs.clear(); save(); render();
+    thumbs.clear(); wthumbs.clear(); save(); render();
   });
   render();
   if (typeof loadGameData === 'function') loadGameData();   // data/weapons.json, data/sites.json
