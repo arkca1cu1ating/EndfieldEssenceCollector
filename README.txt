@@ -1,5 +1,13 @@
-기질 스캐너 사용법 (v10)
+기질 스캐너 사용법 (v11)
 =======================
+
+[v11에서 바뀐 점]
+- 촬영 도우미를 exe(EssenceCaptureHelper.exe)로 쓸 수 있게 했습니다. Python 설치가 필요 없습니다.
+- 사이트 01번에 "도우미 받기 (.exe)" 버튼을 넣었습니다.
+- GitHub에 올리면 exe를 자동으로 만들어 Releases에 올리는 설정(.github/workflows/build-helper.yml)을 넣었습니다.
+- 내 PC에서 exe를 만드는 tools/build_exe.bat을 넣었습니다.
+- exe로 실행해도 사진은 exe 옆 captures 폴더에 저장되고, 오류는 helper_log.txt에 남습니다.
+- 사이트 기능(스캔·장착 계획·도감·파밍 추천·백업)과 저장 데이터는 v10과 같습니다.
 
 [v10에서 바뀐 점]
 - "01. 스크린샷 불러오기"에 자동 촬영을 넣었습니다.
@@ -19,28 +27,47 @@
   · 기질 식각 화면에는 무기 표시가 없어 장착 정보를 읽지 않습니다.
 
 [촬영 도우미 준비 (Windows, 처음 한 번)]
-1. Python 3.9 이상 설치 (python.org, 설치할 때 "Add python.exe to PATH" 체크)
-2. tools/run_auto_capture.bat 더블클릭
-   - 처음에는 pillow, numpy를 자동으로 설치합니다.
-   - 도우미 창이 뜨고 http://127.0.0.1:8765 에서 사이트의 연결을 기다립니다.
-3. 게임을 "주 모니터, 16:9 전체 화면(또는 테두리 없는 창)"으로 띄우고
-   귀중품 창고 › 무기 기질 화면을 엽니다. 정렬은 품질 내림차순, 목록은 맨 위.
-4. 처음에는 도우미 창의 "화면 분석 테스트"를 눌러 확인하세요.
-   5초 뒤 화면을 분석해, 찾은 카드(초록 = 노랑, 분홍 = 보라, 빨강 = 그 외)와 누를 위치(빨간 점),
-   장착 무기를 읽을 영역(노란 상자)을 그린 그림을 엽니다. (tools/captures/test 폴더)
-5. 사이트 01번의 "시작" → 10초 안에 게임 화면으로 전환
-   (도우미 창의 "시작" 버튼으로 찍어도 됩니다. 이때는 사이트의 "최근 촬영분 다시 불러오기"
-    또는 "폴더 선택"으로 tools/captures/촬영시각 폴더를 불러옵니다.)
+도우미는 EssenceCaptureHelper.exe 하나로 동작합니다. Python 설치가 필요 없습니다.
+exe를 얻는 방법은 둘 중 하나입니다.
+
+  A. GitHub에서 자동으로 만들기 (추천)
+     1) 이 폴더를 그대로 GitHub 저장소에 올립니다. (.github 폴더까지 함께)
+     2) 저장소 Actions 탭에서 "Build capture helper exe"가 자동으로 돕니다. (약 2~4분)
+        안 돌았으면 Actions › Build capture helper exe › Run workflow를 누릅니다.
+     3) 끝나면 저장소 Releases에 EssenceCaptureHelper.exe가 올라갑니다.
+        GitHub Pages 사이트의 "도우미 받기 (.exe)" 버튼이 이 최신 exe를 바로 받습니다.
+     4) tools/auto_capture.py를 고쳐 push하면 exe도 자동으로 새로 만들어집니다.
+
+  B. 내 PC에서 만들기 (Python이 한 번은 필요)
+     tools/build_exe.bat 더블클릭 → tools/EssenceCaptureHelper.exe가 생깁니다.
+     이 exe를 tools 폴더에 둔 채 GitHub에 올리면 "도우미 받기" 버튼이 이 파일을 받습니다.
+     (GitHub Pages가 아닌 주소로 열었을 때)
+
+사용 순서
+  1. EssenceCaptureHelper.exe를 원하는 폴더에 두고 실행합니다.
+     - 처음 실행할 때 Windows가 "PC 보호" 창을 띄우면 "추가 정보 › 실행"을 누릅니다.
+       서명하지 않은 개인 제작 exe라서 뜨는 경고입니다. 백신이 막으면 예외로 등록하세요.
+     - 도우미 창이 뜨고 http://127.0.0.1:8765 에서 사이트의 연결을 기다립니다.
+  2. 게임을 "주 모니터, 16:9 전체 화면(또는 테두리 없는 창)"으로 띄우고
+     귀중품 창고 › 무기 기질 화면을 엽니다. 정렬은 품질 내림차순, 목록은 맨 위.
+  3. 처음에는 도우미 창의 "화면 분석 테스트"를 눌러 확인하세요.
+     5초 뒤 화면을 분석해, 찾은 카드(초록 = 노랑, 분홍 = 보라, 빨강 = 그 외)와 누를 위치(빨간 점),
+     장착 무기를 읽을 영역(노란 상자)을 그린 그림을 엽니다. (exe 옆 captures/test 폴더)
+  4. 사이트 01번의 "시작" → 10초 안에 게임 화면으로 전환
+     (도우미 창의 "시작" 버튼으로 찍어도 됩니다. 이때는 사이트의 "최근 촬영분 다시 불러오기"
+      또는 "폴더 선택"으로 captures/촬영시각 폴더를 불러옵니다.)
+  - Python으로 직접 실행하려면 tools/run_auto_capture.bat을 씁니다. (기능은 exe와 같습니다)
 
 - 멈추기: 게임 중 F8 · 마우스를 화면 왼쪽 위 모서리로 · 사이트나 도우미 창의 "중지"
-- 사진 저장 위치: tools/captures/촬영시각/촬영시각_0001.jpg …
+- 사진 저장 위치: 도우미(exe 또는 auto_capture.py)가 있는 폴더의 captures/촬영시각/촬영시각_0001.jpg …
+- 오류 기록: 도우미 옆의 helper_log.txt
 - Chrome·Edge에서 "로컬 네트워크의 기기에 접근" 허용 창이 뜨면 허용해야 사이트가 도우미에 연결됩니다.
 - 게임을 관리자 권한으로 실행했다면 클릭이 먹지 않을 수 있습니다.
-  run_auto_capture.bat을 마우스 오른쪽 버튼 › 관리자 권한으로 실행하세요.
+  exe(또는 run_auto_capture.bat)를 마우스 오른쪽 버튼 › 관리자 권한으로 실행하세요.
 - 스크롤은 마우스 휠로 하고, 휠이 먹지 않으면 목록을 끌어서 내립니다.
   스크롤 뒤 화면을 비교해 실제로 움직인 거리를 재므로, 한 번에 움직이는 양이 줄 간격과 달라도 됩니다.
 - 시간 조절: auto_capture.py 위쪽의 CLICK_WAIT(누른 뒤 대기), SCROLL_WAIT(스크롤 뒤 대기).
-  화면이 늦게 바뀌어 같은 사진이 찍히면 값을 늘리세요.
+  화면이 늦게 바뀌어 같은 사진이 찍히면 값을 늘리세요. (exe를 쓰면 고친 뒤 exe를 다시 만들어야 합니다)
 - 위치 조절: auto_capture.py의 G_LEFT, G_TOP 등 (1920x1080 기준 값, 첨부 스크린샷에서 잰 값)
 - 자동 클릭 도구는 게임 이용약관에 걸릴 수 있으니 본인 판단으로 사용하세요.
 
@@ -75,8 +102,11 @@
   data/weapons.json   무기 목록
   data/sites.json     응집점 목록
   images/weapons/     무기 사진
-  tools/auto_capture.py       촬영 도우미 (Windows)
-  tools/run_auto_capture.bat  촬영 도우미 실행
+  tools/auto_capture.py       촬영 도우미 원본 (Windows)
+  tools/run_auto_capture.bat  Python으로 도우미 실행
+  tools/build_exe.bat         내 PC에서 도우미 exe 만들기
+  .github/workflows/build-helper.yml  GitHub에서 도우미 exe 자동 만들기
+  .nojekyll                   GitHub Pages가 파일을 그대로 올리게 하는 빈 파일
 
 [실행]
 - GitHub에 폴더 구조 그대로 올리고 GitHub Pages로 엽니다.

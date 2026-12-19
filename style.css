@@ -58,6 +58,8 @@ main{max-width:1200px;margin:0 auto;padding:20px 16px 40px}
 .btn.danger{border-color:#6b2a2a;color:#ff8a8a}
 .btn.danger:hover{border-color:var(--bad);color:var(--bad)}
 .btn.small{padding:4px 11px;font-size:13px}
+a.btn{text-decoration:none}
+.cap-status a{color:var(--acc)}
 select,input[type=number],input[type=text],input[type=search],textarea{background:var(--bg);color:var(--fg);border:1px solid var(--line2);border-radius:0;padding:5px 8px;font-family:inherit;font-size:14px}
 input[type=number]{width:54px;font-family:var(--mono)}
 #lowCost{width:84px}
@@ -247,7 +249,7 @@ td.src{color:var(--mute);font-size:12px;max-width:200px;overflow:hidden;text-ove
   header{background:rgba(245,245,242,.92)}
   .card::before,.stat::before,.frec.first::before,.lentry::before{background:#111}
   h2 .no{background:#111;color:var(--acc)}
-  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span,.wadd select:disabled,.steps a{color:#8a7a00}
+  .wgroup .gcode,td.code,.wpat b,.dexblock caption,.fchip.main,.use-rec,.lcode,.lrow.u-rec span,.wadd select:disabled,.steps a,.cap-status a{color:#8a7a00}
   .count{border-color:#111;color:#111}
   .fchip.main{border-color:#111}
   .frec:not(.first) .frank{color:#111;border-color:#111}

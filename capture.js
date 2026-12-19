@@ -1,7 +1,7 @@
 'use strict';
 /* ================= 자동 촬영 (01. 스크린샷 불러오기) =================
    브라우저는 보안상 게임 화면을 클릭·스크롤할 수 없다.
-   그래서 실제 클릭·스크롤·촬영은 tools/auto_capture.py(촬영 도우미)가 맡고,
+   그래서 실제 클릭·스크롤·촬영은 촬영 도우미(EssenceCaptureHelper.exe 또는 tools/auto_capture.py)가 맡고,
    이 페이지는 http://127.0.0.1:8765 로 도우미에 시작·중지를 보내고 찍은 사진을 받아 스캔한다.
    app.js의 전역($, esc, toast, runFiles, busy)을 사용한다. */
 const CAP_URL = 'http://127.0.0.1:8765';
@@ -9,6 +9,18 @@ const CAP_DELAY = 10;          // 시작을 누른 뒤 촬영까지 기다리는
 const CAP_BATCH = 25;          // 사진을 이만큼씩 받아 스캔 (메모리 절약)
 const CAP_STATE = { idle: '대기', countdown: '곧 시작', running: '촬영 중', done: '완료', stopped: '중지됨', error: '오류' };
 const cap = { ok: false, st: null, poll: null, loading: false };
+const HELPER_EXE = 'EssenceCaptureHelper.exe';
+/* 도우미 exe 받을 주소.
+   GitHub Pages(사용자.github.io/저장소)에서 열었으면 그 저장소의 최신 릴리스, 아니면 tools 폴더의 exe */
+function helperUrl() {
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+  if (m) {
+    const seg = location.pathname.split('/').filter(s => s && !/\.html?$/i.test(s));
+    const repo = seg[0] || `${m[1]}.github.io`;
+    return `https://github.com/${m[1]}/${repo}/releases/latest/download/${HELPER_EXE}`;
+  }
+  return 'tools/' + HELPER_EXE;
+}
 async function capFetch(path, ms = 3000) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
   try {
@@ -31,8 +43,8 @@ async function capConnect(quiet) {
   try { cap.st = await capJSON('/status'); cap.ok = true; capRender(); return true; }
   catch (e) {
     cap.ok = false; capRender();
-    capShow(`촬영 도우미에 연결하지 못했습니다. 먼저 <b>tools/run_auto_capture.bat</b>을 실행해 도우미 창을 띄워 두세요.
-      <br><span class="hint">Chrome·Edge에서 "로컬 네트워크 기기 접근" 허용 창이 뜨면 허용하세요. 그래도 연결되지 않으면 도우미 창의 "시작" 버튼으로 찍은 뒤, 위의 "폴더 선택"으로 tools/captures 폴더를 불러오면 됩니다.</span>`, 'err');
+    capShow(`촬영 도우미에 연결하지 못했습니다. 먼저 <b>${HELPER_EXE}</b>를 실행해 도우미 창을 띄워 두세요. (<a href="${esc(helperUrl())}">도우미 받기</a>)
+      <br><span class="hint">Chrome·Edge에서 "로컬 네트워크 기기 접근" 허용 창이 뜨면 허용하세요. 그래도 연결되지 않으면 도우미 창의 "시작" 버튼으로 찍은 뒤, 위의 "폴더 선택"으로 도우미 옆의 captures 폴더를 불러오면 됩니다.</span>`, 'err');
     if (!quiet) toast('촬영 도우미에 연결하지 못했습니다');
     return false;
   }
@@ -104,4 +116,5 @@ function initCapture() {
   $('capStop').addEventListener('click', capStop);
   $('capLoad').addEventListener('click', () => capLoad(''));
   $('capStop').disabled = true;
+  const dl = $('helperDl'); if (dl) dl.href = helperUrl();
 }

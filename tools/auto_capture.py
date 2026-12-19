@@ -2,6 +2,8 @@
 """
 기질 자동 촬영 도우미 (Windows 전용)
 
+- EssenceCaptureHelper.exe로 묶어 쓰거나, Python으로 이 파일을 직접 실행한다.
+
 - 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
 - 한 줄을 다 찍으면 목록을 스크롤해 다음 줄을 맨 위로 올린다.
 - 노란색(5성) 기질만 찍고, 보라색(4성) 기질이 나오면 멈춘다.
@@ -26,6 +28,19 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 APP_TITLE = '기질 자동 촬영 도우미'
+# exe로 묶였으면 exe가 있는 폴더, 아니면 이 파일이 있는 폴더를 기준으로 쓴다
+FROZEN = getattr(sys, 'frozen', False)
+BASE_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
+LOG_PATH = os.path.join(BASE_DIR, 'helper_log.txt')
+
+
+def log_error(msg):
+    """창 모드 exe에서는 콘솔이 없으므로 오류를 파일에 남긴다"""
+    try:
+        with open(LOG_PATH, 'a', encoding='utf-8') as f:
+            f.write(datetime.datetime.now().strftime('[%Y-%m-%d %H:%M:%S] ') + msg + '\n')
+    except Exception:
+        pass
 
 if sys.platform != 'win32':
     print('Windows에서만 동작합니다.')
@@ -45,7 +60,7 @@ try:
     from PIL import ImageDraw, ImageGrab
 except ImportError:
     _r = tk.Tk(); _r.withdraw()
-    messagebox.showerror(APP_TITLE, '필요한 패키지가 없습니다.\n명령 프롬프트에서 아래 명령을 실행한 뒤 다시 켜세요.\n\npy -m pip install pillow numpy')
+    messagebox.showerror(APP_TITLE, '필요한 패키지가 없습니다.\n명령 프롬프트에서 아래 명령을 실행한 뒤 다시 켜세요.\n\npy -m pip install pillow numpy\n\n(EssenceCaptureHelper.exe를 쓰면 설치가 필요 없습니다)')
     sys.exit(1)
 
 # ================= 설정 =================
@@ -234,7 +249,7 @@ class Ctrl:
         self.lock = threading.Lock()
         self.state, self.msg, self.count, self.session, self.remain = 'idle', '대기 중', 0, '', 0.0
         self.test = False
-        self.root_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'captures')
+        self.root_dir = os.path.join(BASE_DIR, 'captures')
         self.stop_evt = threading.Event()
         self.thread = None
         self.use_drag = False
@@ -302,6 +317,7 @@ class Ctrl:
             self.set(state='stopped', msg=f'중지했습니다 · {self.count}장 촬영')
         except Exception as e:
             traceback.print_exc()
+            log_error(traceback.format_exc())
             self.set(state='error', msg=f'{e} · {self.count}장 촬영')
 
     def save_shot(self, img):
@@ -603,7 +619,8 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         app.web_lbl.config(text=f'웹페이지 연결 대기 중: http://127.0.0.1:{PORT}  (이 창을 켜 둔 채 사이트의 "시작"을 눌러도 됩니다)')
     except OSError as e:
-        app.web_lbl.config(text=f'웹 연결을 열지 못했습니다 (포트 {PORT} 사용 중?): {e}\n이 창의 버튼으로만 촬영할 수 있습니다.', fg='#c00')
+        log_error(f'웹 연결 열기 실패: {e}')
+        app.web_lbl.config(text=f'웹 연결을 열지 못했습니다 (포트 {PORT} 사용 중?): {e}\n도우미가 이미 켜져 있는지 작업 표시줄을 확인하세요. 이 창의 버튼으로는 촬영할 수 있습니다.', fg='#c00')
     app.root.mainloop()
 
 
