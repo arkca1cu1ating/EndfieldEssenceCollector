@@ -3,9 +3,8 @@
 기질 자동 촬영 도우미 (Windows 전용)
 
 - EssenceCaptureHelper.exe로 묶어 쓰거나, Python으로 이 파일을 직접 실행한다.
-
 - 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
-- 한 줄을 다 찍으면 목록을 스크롤해 다음 줄을 맨 위로 올린다.
+- 한 줄을 다 찍으면 목록을 한 줄 높이만큼 끌어 올려 다음 줄을 맨 위로 올린다.
 - 노란색(5성) 기질만 찍고, 보라색(4성) 기질이 나오면 멈춘다.
 - 기질 스캐너 웹페이지가 http://127.0.0.1:8765 로 시작·중지하고 찍은 사진을 가져간다.
 
@@ -42,6 +41,7 @@ def log_error(msg):
     except Exception:
         pass
 
+
 if sys.platform != 'win32':
     print('Windows에서만 동작합니다.')
     sys.exit(1)
@@ -68,13 +68,12 @@ PORT = 8765                # 웹페이지가 연결하는 주소: http://127.0.0
 START_DELAY = 10           # 시작 후 촬영까지 기다리는 시간(초)
 CLICK_WAIT = 0.35          # 기질을 누른 뒤 기다리는 시간(초)
 PANEL_WAIT = 0.8           # 오른쪽 패널이 그대로면 더 기다리는 최대 시간(초)
-SCROLL_WAIT = 0.6          # 스크롤 후 화면이 멈출 때까지 기다리는 시간(초)
+SCROLL_WAIT = 0.5          # 목록을 끈 뒤 화면이 멈출 때까지 기다리는 시간(초)
 MAX_SHOTS = 3000           # 한 번에 찍는 최대 장수
 JPEG_QUALITY = 95          # 저장 화질 (웹 OCR용, 4:4:4로 저장)
 STOP_KEY = 0x77            # F8
 
 # 1920x1080 기준 좌표. 다른 16:9 해상도는 비율로 환산한다.
-# 첨부 스크린샷(창고 화면) 기준: 카드 9열, 가로 간격 155.5, 세로 간격 155.7
 G_LEFT = 54.0              # 첫 열 카드의 왼쪽 x
 G_PITCH_X = 155.5          # 열 간격
 G_CARD_W = 143.0           # 카드 너비
@@ -86,7 +85,8 @@ G_PITCH_Y = 155.7          # 줄 간격
 PANEL = (1480, 80, 1900, 960)   # 오른쪽 상세 패널 (눌렀을 때 바뀌었는지 확인)
 
 user32 = ctypes.windll.user32
-MOUSE_LEFTDOWN, MOUSE_LEFTUP, MOUSE_WHEEL = 0x0002, 0x0004, 0x0800
+MOUSE_MOVE, MOUSE_LEFTDOWN, MOUSE_LEFTUP, MOUSE_WHEEL = 0x0001, 0x0002, 0x0004, 0x0800
+MOUSE_VDESK, MOUSE_ABS = 0x4000, 0x8000
 
 
 class Stopped(Exception):
@@ -97,34 +97,69 @@ class POINT(ctypes.Structure):
     _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
 
 
+# SendInput: 실제 마우스와 같은 경로로 입력을 보낸다
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [('dx', ctypes.c_long), ('dy', ctypes.c_long), ('mouseData', ctypes.c_long),
+                ('dwFlags', ctypes.c_ulong), ('time', ctypes.c_ulong), ('dwExtraInfo', ctypes.c_size_t)]
+
+
+class _INPUT_U(ctypes.Union):
+    _fields_ = [('mi', MOUSEINPUT), ('_pad', ctypes.c_byte * 32)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ('u',)
+    _fields_ = [('type', ctypes.c_ulong), ('u', _INPUT_U)]
+
+
+def _send(flags, x=0, y=0, data=0):
+    inp = INPUT()
+    inp.type = 0   # INPUT_MOUSE
+    inp.mi = MOUSEINPUT(int(x), int(y), int(data), flags, 0, 0)
+    return user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
 def cursor_pos():
     p = POINT(); user32.GetCursorPos(ctypes.byref(p)); return p.x, p.y
 
 
 def move(x, y):
     user32.SetCursorPos(int(round(x)), int(round(y)))
+    # 절대 좌표 이동도 보낸다 (커서 위치만 바꾸면 마우스가 올라간 것을 모르는 게임 대비)
+    vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+    vw, vh = max(1, user32.GetSystemMetrics(78) - 1), max(1, user32.GetSystemMetrics(79) - 1)
+    _send(MOUSE_MOVE | MOUSE_ABS | MOUSE_VDESK, (x - vx) * 65535 / vw, (y - vy) * 65535 / vh)
 
 
 def click(x, y):
-    move(x, y); time.sleep(0.06)
-    user32.mouse_event(MOUSE_LEFTDOWN, 0, 0, 0, 0); time.sleep(0.05)
-    user32.mouse_event(MOUSE_LEFTUP, 0, 0, 0, 0)
+    move(x, y); time.sleep(0.08)
+    move(x + 1, y); time.sleep(0.05)      # 살짝 움직여 마우스가 올라간 것으로 인식시킨다
+    _send(MOUSE_LEFTDOWN); time.sleep(0.06)
+    _send(MOUSE_LEFTUP)
 
 
 def wheel(x, y, down):
     move(x, y); time.sleep(0.05)
-    user32.mouse_event(MOUSE_WHEEL, 0, 0, -120 if down else 120, 0)
+    _send(MOUSE_WHEEL, data=-120 if down else 120)
 
 
 def drag(x, y, dy):
-    """(x, y)를 누른 채 dy만큼 끌어서 목록을 움직인다. dy < 0 이면 위로 끈다(목록이 내려감)."""
-    move(x, y); time.sleep(0.05)
-    user32.mouse_event(MOUSE_LEFTDOWN, 0, 0, 0, 0)
-    steps = 12
+    """(x, y)를 누른 채 dy만큼 끌어서 목록을 움직인다. dy < 0 이면 위로 끈다(목록이 내려감).
+    이 게임의 기질 목록은 커서가 움직인 거리만큼 정확히 스크롤된다."""
+    move(x, y); time.sleep(0.08)
+    _send(MOUSE_LEFTDOWN); time.sleep(0.08)
+    steps = max(10, int(abs(dy) / 8))       # 천천히 끌어서 관성이 생기지 않게
     for i in range(1, steps + 1):
-        move(x, y + dy * i / steps); time.sleep(0.02)
-    time.sleep(0.25)   # 관성 스크롤 방지
-    user32.mouse_event(MOUSE_LEFTUP, 0, 0, 0, 0)
+        move(x, y + dy * i / steps); time.sleep(0.015)
+    time.sleep(0.3)                          # 멈춘 상태로 잠깐 누르고 있다가 놓는다
+    _send(MOUSE_LEFTUP)
 
 
 class Screen:
@@ -157,7 +192,7 @@ def find_rows(arr, S):
     x0, x1 = int(S.X(G_LEFT + 12)), int(S.X(G_LEFT + G_CARD_W - 12))
     y0, y1 = max(0, int(S.Y(G_TOP - 30))), min(arr.shape[0], int(S.Y(G_BOTTOM + 30)))
     frac = colored(arr[y0:y1, x0:x1]).mean(axis=1)
-    rows, start = [], None
+    rows, start, last = [], None, 0
     for i, f in enumerate(list(frac) + [0.0]):
         if f >= 0.7:
             if start is None:
@@ -167,9 +202,8 @@ def find_rows(arr, S):
             if last - start + 1 >= 2:
                 rows.append(y0 + last)
             start = None
-    # 띠 사이가 너무 가까우면(한 카드 안의 무늬) 아래 것만 남긴다
     out = []
-    for y in rows:
+    for y in rows:   # 띠 사이가 너무 가까우면(한 카드 안의 무늬) 아래 것만 남긴다
         if out and y - out[-1] < S.Y(G_PITCH_Y * 0.5):
             out[-1] = y
         else:
@@ -236,6 +270,17 @@ def panel_sig(arr, S):
     return arr[y0:y1:4, x0:x1:4].astype(np.int16)
 
 
+def grid_sig(arr, S):
+    """카드 목록 영역 (선택 테두리가 바뀌었는지 확인)"""
+    x0, x1 = int(S.X(G_LEFT)), int(S.X(G_LEFT + (G_COLS - 1) * G_PITCH_X + G_CARD_W))
+    y0, y1 = int(S.Y(G_TOP)), int(S.Y(G_BOTTOM))
+    return arr[y0:y1:3, x0:x1:3].astype(np.int16)
+
+
+NO_CLICK_MSG = ('클릭이 게임에 전달되지 않습니다 (눌러도 선택이 바뀌지 않음). '
+                '도우미를 마우스 오른쪽 버튼 › "관리자 권한으로 실행"으로 다시 켜 보세요.')
+
+
 def snap(y, rows, S):
     near = [r for r in rows if abs(r - y) <= S.Y(16)]
     return min(near, key=lambda r: abs(r - y)) if near else None
@@ -252,7 +297,6 @@ class Ctrl:
         self.root_dir = os.path.join(BASE_DIR, 'captures')
         self.stop_evt = threading.Event()
         self.thread = None
-        self.use_drag = False
         self.debug_path = ''
 
     def status(self):
@@ -345,55 +389,41 @@ class Ctrl:
         return session, out
 
 
-def scroll_once(ctrl, S, down):
+def drag_list(S, dist):
+    """목록을 dist(실제 픽셀)만큼 위로 올린다. 목록 아래쪽을 잡고 위로 끈다."""
     mx = S.X(G_LEFT + 4.5 * G_PITCH_X)
-    my = S.Y((G_TOP + G_BOTTOM) / 2)
-    if ctrl.use_drag:
-        drag(mx, my, -S.Y(G_PITCH_Y) if down else S.Y(G_PITCH_Y))
-    else:
-        wheel(mx, my, down)
+    y0 = S.Y(G_BOTTOM - 25)
+    drag(mx, y0, -dist)
 
 
-def next_row(ctrl, S, arr, yb):
-    """다음 줄을 목록 맨 위로 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환"""
+def next_row(ctrl, S, arr, yb, top_yb):
+    """다음 줄을 첫 줄 자리(top_yb)로 끌어 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환
+    끈 거리만큼 목록이 움직이므로 보통 한 번에 맞는다. 실제로 움직인 거리는 화면 비교로 확인한다."""
     top, bot, tol = S.Y(G_TOP), S.Y(G_BOTTOM), S.Y(6)
     rows = find_rows(arr, S)
     ny = yb + S.Y(G_PITCH_Y)
     ny = snap(ny, rows, S) or ny
-    flips, last_dir, tried_drag = 0, 0, False
-    for _ in range(16):
+    for _ in range(4):
         ctrl.check_stop()
-        ntop = ny - S.Y(G_CARD_H)
-        visible = ntop >= top - tol and ny <= bot + tol
-        if visible and (ntop - top < S.Y(G_PITCH_Y) * 0.5 or flips >= 2):
+        dist = ny - top_yb                   # 다음 줄을 첫 줄 자리로 올리는 거리
+        if abs(dist) < S.Y(4):
             break
-        down = not (ntop < top - tol)      # 다음 줄이 위로 잘렸으면 다시 올린다
-        dirn = 1 if down else -1
-        if last_dir and dirn != last_dir:
-            flips += 1
-        last_dir = dirn
         prev, prev_rows = arr, rows
-        scroll_once(ctrl, S, down)
+        drag_list(S, dist)
         ctrl.sleep(SCROLL_WAIT)
         _, arr = grab()
         rows = find_rows(arr, S)
         d, _ = est_shift(prev, arr, prev_rows, rows, S)
-        if abs(d) < 2:
-            if down and not ctrl.use_drag and not tried_drag:
-                ctrl.use_drag = tried_drag = True    # 휠이 먹지 않으면 끌기로 시도
-                continue
-            if down and tried_drag:
-                ctrl.use_drag = False
-            break                                   # 더 내려가지 않음 = 목록 끝
         ny -= d
         ny = snap(ny, rows, S) or ny
-    rows = find_rows(arr, S)
-    s = snap(ny, rows, S)
-    if s is None:
+        if abs(d) < 2 or abs(d - dist) < S.Y(4):
+            break                            # 다 올렸거나, 목록 끝이라 더 안 올라감
+    s2 = snap(ny, find_rows(arr, S), S)
+    if s2 is None:
         return None, arr, '다음 줄이 없어 목록 끝까지 찍었습니다'
-    if not (s - S.Y(G_CARD_H) >= top - tol and s <= bot + tol):
-        return None, arr, '다음 줄을 화면 안으로 옮기지 못해 멈췄습니다 (스크롤 설정 확인)'
-    return s, arr, ''
+    if not (s2 - S.Y(G_CARD_H) >= top - tol and s2 <= bot + tol):
+        return None, arr, '다음 줄을 화면 안으로 옮기지 못해 멈췄습니다'
+    return s2, arr, ''
 
 
 def run_capture(ctrl):
@@ -405,7 +435,9 @@ def run_capture(ctrl):
     if not rows:
         raise RuntimeError('기질 줄을 찾지 못했습니다. 귀중품 창고 › 무기 기질 화면인지 확인하고 "화면 분석 테스트"를 해 보세요')
     yb, row_no = rows[0], 0
+    top_yb = yb                            # 첫 줄 자리: 다음 줄을 항상 여기로 끌어 올린다
     last = panel_sig(arr, S)
+    no_effect = 0                          # 눌러도 화면이 그대로인 횟수 (연속)
     while True:
         row_no += 1
         for col in range(G_COLS):
@@ -419,6 +451,7 @@ def run_capture(ctrl):
                 return ctrl.count, f'{row_no}번째 줄 {col + 1}번째 칸이 노란색이 아니라서({color}) 멈췄습니다'
             cx = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2)
             cy = yb - S.Y(G_CARD_H * 0.56)
+            before = grid_sig(arr, S)
             click(cx, cy)
             ctrl.sleep(CLICK_WAIT)
             img, arr = grab()
@@ -426,11 +459,16 @@ def run_capture(ctrl):
             while np.abs(panel_sig(arr, S) - last).mean() < 0.8 and time.time() - t0 < PANEL_WAIT:
                 ctrl.sleep(0.1)
                 img, arr = grab()
+            changed = (np.abs(panel_sig(arr, S) - last).mean() >= 0.8
+                       or np.abs(grid_sig(arr, S) - before).mean() >= 0.5)
+            no_effect = 0 if changed else no_effect + 1
+            if no_effect >= 2:   # 첫 칸은 이미 선택돼 있을 수 있어 두 번 연속일 때만 멈춘다
+                raise RuntimeError(NO_CLICK_MSG + ('' if is_admin() else ' (지금은 일반 권한으로 실행 중)'))
             last = panel_sig(arr, S)
             ctrl.save_shot(img)
             if ctrl.count >= MAX_SHOTS:
                 return ctrl.count, f'최대 {MAX_SHOTS}장에 도달했습니다'
-        ny, arr, why = next_row(ctrl, S, arr, yb)
+        ny, arr, why = next_row(ctrl, S, arr, yb, top_yb)
         if ny is None:
             return ctrl.count, why
         yb = ny
@@ -463,7 +501,8 @@ def run_test(ctrl):
     path = os.path.join(d, 'test_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S') + '.png')
     dbg.save(path)
     ctrl.debug_path = path
-    summary = f'화면 {S.W}x{S.H} · 줄 {len(rows)}개 찾음\n' + '\n'.join(lines[:7])
+    summary = (f'화면 {S.W}x{S.H} · 줄 {len(rows)}개 찾음 · {"관리자" if is_admin() else "일반"} 권한\n'
+               + '\n'.join(lines[:7]))
     print(summary)
     return summary
 
@@ -531,7 +570,7 @@ class App:
     def __init__(self, ctrl):
         self.ctrl = ctrl
         self.root = tk.Tk()
-        self.root.title(APP_TITLE)
+        self.root.title(APP_TITLE + (' (관리자)' if is_admin() else ''))
         self.root.resizable(False, False)
         f = tk.Frame(self.root, padx=14, pady=12); f.pack()
         tk.Label(f, text='귀중품 창고 › 무기 기질 화면(목록 맨 위)을 띄운 뒤 시작하세요.\n노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춥니다. 멈추기: F8',
@@ -545,7 +584,10 @@ class App:
         tk.Button(row2, text='저장 폴더 바꾸기', command=self.pick_dir).pack(side='left', padx=6)
         self.dir_lbl = tk.Label(f, text='', fg='#555', justify='left', wraplength=460); self.dir_lbl.pack(anchor='w')
         self.st_lbl = tk.Label(f, text='', justify='left', wraplength=460, font=('Malgun Gothic', 10, 'bold')); self.st_lbl.pack(anchor='w', pady=(8, 0))
-        self.web_lbl = tk.Label(f, text='', fg='#555', justify='left'); self.web_lbl.pack(anchor='w', pady=(6, 0))
+        self.adm_lbl = tk.Label(f, text='' if is_admin() else '일반 권한으로 실행 중입니다. 게임에서 클릭이 먹지 않으면 마우스 오른쪽 버튼 › 관리자 권한으로 실행하세요.',
+                                fg='#c60', justify='left', wraplength=460)
+        self.adm_lbl.pack(anchor='w', pady=(4, 0))
+        self.web_lbl = tk.Label(f, text='', fg='#555', justify='left', wraplength=460); self.web_lbl.pack(anchor='w', pady=(6, 0))
         self.notice = None
         self.prev = 'idle'
         self.root.after(150, self.poll)
