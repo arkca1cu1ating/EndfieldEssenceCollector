@@ -31,7 +31,18 @@ const LAYOUTS = {
     num:  [[1612, 655, 70, 45], [1612, 770, 70, 45], [1612, 886, 70, 45]],
     pip:  [[1430, 677, 125], [1430, 792, 125], [1430, 907, 125]],
     thumb: [740, 630, 1150, 310]
-  }
+  },
+  C: { label: '보상' }  // 보상 획득 화면. 팝업 위치가 매번 달라서 좌표는 REWARD로 계산
+};
+/* 보상 획득 화면 팝업 (1920 기준, 팝업 왼쪽 끝 x0에서 잰 거리). 노란 머리줄을 찾아 x0를 정한다 */
+const REWARD = {
+  w: 438, scanY: [345, 349, 389, 393, 397],          // 팝업 너비, 노란 머리줄을 찾을 행
+  headX: 14, headY: 368, headW: 404, headH: 34,      // 머리줄 "무결 기질 · ○○"
+  lineY: [855, 911, 967],                            // 세 줄 이름의 가운데 y
+  nameX: 44, nameW: 320, nameH: 27,
+  numX: 367, numDy: 22, numW: 64, numH: 27,          // "+1" (이름 가운데에서 아래로 numDy)
+  pipX: 23, pipDy: 24, pipW: 175,                    // 노란 빗금 막대 (이름 가운데에서 아래로 pipDy)
+  thumbY: 798, thumbH: 218
 };
 /* ================= 상태 ================= */
 // weapons는 data/weapons.json에서 채움 (저장 안 함). log = 교체 안내, lowCost = 파밍 3·4순위 기준
@@ -139,35 +150,67 @@ function matchName(text, setIdx) {
 }
 /* ================= 장착 무기 판별 =================
    창고 화면 오른쪽 아래에 "무기 이름 / 장착 완료"가 보이면 그 무기에 끼워진 기질이다.
+   1) 읽은 기질과 필요 기질이 맞는 무기만 후보로 삼는다. 후보가 하나면 이름을 못 읽어도 그 무기로 확정한다.
+   2) 후보가 여럿이면(예: 주공억 = J.E.T., 모범) 이름 글자와 글자 줄의 가로세로 비율로 고른다.
    한글은 자모, 영문·숫자는 글자 단위로 무기 이름과 비교한다. (J.E.T. → JET) */
 const wTok = s => { const out = []; for (const ch of String(s)) { if (/[가-힣]/.test(ch)) out.push(...toJamo(ch)); else if (/[A-Za-z0-9]/.test(ch)) out.push(ch.toUpperCase()); } return out; };
 const DONE_TOK = toJamo('장착완료');
-function matchWeapon(text) {
-  const lines = String(text || '').split(/\n/).map(l => l.trim()).filter(l => wTok(l).length);
-  const res = { name: '', sure: false, equipped: false, line: '' };
-  if (!lines.length) return res;
-  res.equipped = lines.some(l => /완료|장착/.test(l) || lev(wTok(l), DONE_TOK) <= 3);
-  if (!db.weapons.length) return res;
-  const scored = db.weapons.map(w => {
-    const nt = wTok(w.name); let best = { r: 9, line: '' };
-    for (const l of lines) { const r = lev(wTok(l), nt) / Math.max(1, nt.length); if (r < best.r) best = { r, line: l }; }
-    return { w, ...best };
-  }).sort((a, b) => a.r - b.r);
-  const b = scored[0], s = scored[1] || { r: 9 };
-  res.line = b.line;
-  if (b.r <= 0.45) { res.name = b.w.name; res.sure = b.r <= 0.3 && s.r - b.r >= 0.15; }
-  return res;
+const isDone = s => { const t = String(s || '').replace(/\s/g, ''); return !!t && (/완료|장착/.test(t) || (toJamo(t).length > 0 && lev(toJamo(t), DONE_TOK) <= 3)); };
+/* 무기 이름 글자 줄의 가로/세로 비율 (글꼴로 잰 예상값) */
+const inkCache = new Map();
+function inkRatio(name) {
+  if (inkCache.has(name)) return inkCache.get(name);
+  let r = 0;
+  try {
+    const ctx = mkCanvas(8, 8).getContext('2d');
+    ctx.font = '700 100px "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif';
+    const m = ctx.measureText(name);
+    const w = (m.actualBoundingBoxLeft || 0) + (m.actualBoundingBoxRight || m.width);
+    const h = (m.actualBoundingBoxAscent || 0) + (m.actualBoundingBoxDescent || 0);
+    r = h > 0 ? w / h : 0;
+  } catch (e) {}
+  inkCache.set(name, r);
+  return r;
 }
-/* 스캔한 기질의 장착 무기 판정. it.wn = 무기 이름, it.why = 확인이 필요한 이유 */
+/* texts = 무기 칸 OCR 결과들, ww = 이름 줄 비율(0이면 모름), code = 기질 조합 */
+function pickWeapon(texts, ww, code) {
+  const lines = [...new Set(texts.flatMap(t => String(t || '').split('\n')).map(s => s.trim()))].filter(s => wTok(s).length && !isDone(s));
+  const shown = lines.length ? lines.map(s => `"${s}"`).join(', ') : '(글자 없음)';
+  const tdist = w => { const nt = wTok(w.name); let b = 1; for (const l of lines) b = Math.min(b, lev(wTok(l), nt) / Math.max(1, nt.length)); return b; };
+  const wpen = w => { const e = inkRatio(w.name); return ww && e ? Math.min(1, Math.abs(Math.log(ww / e))) : 0; };
+  const cands = code ? db.weapons.filter(w => patMatch(w.pattern, code)) : [];
+  const others = db.weapons.filter(w => !cands.includes(w)).map(w => ({ w, d: tdist(w) })).sort((a, b) => a.d - b.d);
+  // 필요 기질이 다른 무기 이름이 또렷하게 읽히면 그 무기로 본다 (applyScanEquip이 확인 필요로 넘김)
+  const clearOther = d => others[0] && others[0].d <= 0.2 && d > 0.45;
+  if (cands.length === 1) {
+    const d = tdist(cands[0]);
+    if (clearOther(d)) return { name: others[0].w.name, sure: true };
+    return { name: cands[0].name, sure: true };
+  }
+  if (cands.length > 1) {
+    const s = cands.map(w => ({ w, d: tdist(w), s: tdist(w) + 0.4 * wpen(w) })).sort((a, b) => a.s - b.s);
+    const b = s[0], n = s[1];
+    if (clearOther(b.d)) return { name: others[0].w.name, sure: true };
+    const sure = b.d <= 0.6 && n.s - b.s >= 0.2;
+    return { name: b.w.name, sure, why: `필요 기질이 같은 무기가 ${cands.length}개(${s.map(x => x.w.name).join(', ')})인데, 읽은 글자 ${shown}로는 확실하지 않습니다 → ${b.w.name}?` };
+  }
+  const b = others[0], n = others[1] || { d: 9 };
+  if (!b || b.d > 0.45) return { name: '', sure: false };
+  return { name: b.w.name, sure: b.d <= 0.3 && n.d - b.d >= 0.15, why: `장착 무기 이름이 불확실합니다: ${shown} → ${b.w.name}?` };
+}
+/* 스캔한 기질의 장착 무기 판정. it.wn = 무기 이름, it.why = 확인이 필요한 이유
+   it.ocr.wv = { t: 이름 OCR들, ww: 이름 줄 비율, eq: 장착 완료 여부 } (v15). 없으면 예전 원문(text)으로 판정 */
 function judgeWeapon(it, text) {
   delete it.why; delete it.wn; delete it.wq;
-  if (!text) return;
+  const v = it.ocr && it.ocr.wv;
+  if (!v && !text) return;
   if (!db.weapons.length) { it.wq = 1; return; }     // 무기 목록을 불러온 뒤 다시 판정
-  const m = matchWeapon(text);
-  if (!m.equipped) return;
+  const texts = v ? v.t : String(text).split('\n');
+  if (!(v ? !!v.eq : texts.some(isDone))) return;
+  const m = pickWeapon(texts, v ? v.ww : 0, it.c);
   if (!m.name) { it.st = 'check'; it.why = '장착 완료 표시는 있지만 무기 이름을 읽지 못했습니다. 아래에서 무기를 고르세요.'; return; }
   it.wn = m.name;
-  if (!m.sure) { it.st = 'check'; it.why = `장착 무기 이름이 불확실합니다: "${m.line}" → ${m.name}?`; }
+  if (!m.sure) { it.st = 'check'; it.why = m.why; }
 }
 /* 판정한 무기에 기질을 끼운다. 그 무기에 있던 다른 기질은 빠진다 */
 function applyScanEquip(it) {
@@ -202,8 +245,9 @@ function detectLayout(bmp, sx, sy) {
   const b = stats(regionLum(bmp, [1220, 755, 190, 75], sx, sy).L);
   return (a.std < 14 && b.std < 14 && a.mean > 45 && a.mean < 160) ? 'B' : 'A';
 }
-/* OCR용 전처리: 확대 → 회색조 → Otsu 이진화 → 흰 배경에 검은 글자 */
-function prepCrop(bmp, r, sx, sy, scale = 3) {
+/* OCR용 전처리: 확대 → 회색조 → Otsu 이진화 → 흰 배경에 검은 글자
+   dark = true면 밝은 바탕의 어두운 글자(보상 화면), thr를 주면 그 밝기로 자른다 */
+function prepCrop(bmp, r, sx, sy, scale = 3, dark = false, thr0 = null) {
   const pad = 16, W = Math.round(r[2] * scale), H = Math.round(r[3] * scale);
   const c = mkCanvas(W + pad * 2, H + pad * 2), ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
@@ -219,7 +263,8 @@ function prepCrop(bmp, r, sx, sy, scale = 3) {
     sumB += t * hist[t]; const mB = sumB / wB, mF = (sum - sumB) / wF, v = wB * wF * (mB - mF) ** 2;
     if (v > maxV) { maxV = v; thr = t; }
   }
-  for (let j = 0; j < L.length; j++) { const o = L[j] > thr ? 0 : 255; d[j * 4] = d[j * 4 + 1] = d[j * 4 + 2] = o; d[j * 4 + 3] = 255; }
+  if (thr0 != null) thr = thr0;
+  for (let j = 0; j < L.length; j++) { const o = (dark ? L[j] <= thr : L[j] > thr) ? 0 : 255; d[j * 4] = d[j * 4 + 1] = d[j * 4 + 2] = o; d[j * 4 + 3] = 255; }
   ctx.putImageData(img, pad, pad);
   return c;
 }
@@ -262,6 +307,151 @@ async function analyze(bmp, key, eng, sx, sy) {
   const score = lines.reduce((s, l) => s + (l.exact ? 2 : l.fail ? -2 : 0) + (l.lvOk ? 1 : 0), 0);
   return { key, lines, score };
 }
+/* ================= 보상 획득 화면 (노란 머리줄 "무결 기질 · ○○" 팝업) =================
+   팝업 위치가 매번 달라서 노란 머리줄을 찾아 좌표를 정한다. 좌표는 1920 기준. */
+const isYellow = (d, i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; return r > 190 && g > 120 && g < 250 && b < 120 && r - b > 100; };
+function findRewardPopup(bmp, sx, sy) {
+  const W = bmp.width, c = mkCanvas(W, 1), ctx = c.getContext('2d', { willReadFrequently: true });
+  const gapMax = Math.max(3, Math.round(12 * sx));
+  let best = null;
+  for (const y0 of REWARD.scanY) {           // 머리줄 글자(흰색)를 피해 위·아래 가장자리 행만 본다
+    ctx.clearRect(0, 0, W, 1);
+    ctx.drawImage(bmp, 0, Math.round(y0 * sy), W, 1, 0, 0, W, 1);
+    const d = ctx.getImageData(0, 0, W, 1).data;
+    let start = -1, last = -1;
+    const close = () => { if (start >= 0) { const len = last - start + 1; if (!best || len > best.len) best = { x0: start, len }; } };
+    for (let x = 0; x < W; x++) {
+      if (!isYellow(d, x * 4)) continue;
+      if (start >= 0 && x - last <= gapMax) last = x; else { close(); start = last = x; }
+    }
+    close();
+  }
+  if (!best) return null;
+  const wid = best.len / sx;
+  if (wid < REWARD.w * 0.8 || wid > REWARD.w * 1.15) return null;
+  return { x0: best.x0 / sx, w: wid };
+}
+function layoutC(x0) {
+  const R = REWARD, X = d => x0 + d;
+  return {
+    label: '보상',
+    name: R.lineY.map(y => [X(R.nameX), y - R.nameH / 2, R.nameW, R.nameH]),
+    num: R.lineY.map(y => [X(R.numX), y + R.numDy - R.numH / 2, R.numW, R.numH]),
+    pip: R.lineY.map(y => [X(R.pipX), y + R.pipDy, R.pipW]),
+    head: [X(R.headX), R.headY - R.headH / 2, R.headW, R.headH],
+    thumb: [X(-6), R.thumbY, R.w + 12, R.thumbH]
+  };
+}
+/* 노란 빗금 눈금 개수 */
+function countYellowPips(bmp, p, sx, sy) {
+  const counts = [];
+  for (let dy = -3; dy <= 3; dy++) {
+    const w = Math.max(1, Math.round(p[2] * sx)), c = mkCanvas(w, 1), ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, p[0] * sx, (p[1] + dy) * sy, p[2] * sx, 1, 0, 0, w, 1);
+    const d = ctx.getImageData(0, 0, w, 1).data;
+    let runs = 0, len = 0; const minLen = Math.max(2, Math.round(2 * sx));
+    for (let x = 0; x <= w; x++) {
+      if (x < w && isYellow(d, x * 4)) len++;
+      else { if (len >= minLen) runs++; len = 0; }
+    }
+    counts.push(runs);
+  }
+  counts.sort((a, b) => a - b);
+  return counts[3];
+}
+/* 머리줄 "무결 기질 · 어둠"에서 3번째 기질 이름만 떼어 판별 */
+function headerSkill(text) {
+  let s = String(text || '').replace(/\s/g, '');
+  const m = s.match(/(?:기질|질)[·•ㆍ・.,:\-]*(.+)$/);
+  s = (m ? m[1] : s.split(/[·•ㆍ・.,:]/).pop()).replace(/[^가-힣]/g, '');
+  return s ? matchName(s, 2) : null;
+}
+/* 머리줄의 3번째 기질로 셋째 줄을 확인. 셋째 줄을 못 읽었으면 머리줄 값을 쓰고, 둘이 다르면 확인 필요 */
+function fuseHeader(lines, htext) {
+  const h = headerSkill(htext), l = lines[2];
+  if (!h || !h.exact) return;
+  if (!l.exact || l.fail) { l.idx = h.idx; l.exact = true; l.fail = false; }
+  else if (l.idx !== h.idx) l.exact = false;
+}
+const ocrOf = async (worker, canvas) => ((await worker.recognize(canvas)).data.text || '').trim();
+/* 무기 칸 작업자(wpn)의 글자 제한을 바꾼다. ensurePool이 다음 실행 때 원래 값으로 되돌린다 */
+async function setWpn(eng, wl, psm = '7') { await eng.wpn.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: wl }); eng.wl = null; }
+async function analyzeC(bmp, lay, eng, sx, sy) {
+  const lines = [];
+  for (let i = 0; i < 3; i++) {
+    const nt = await ocrOf(eng.kor, prepCrop(bmp, lay.name[i], sx, sy, 3, true));
+    const nu = await ocrOf(eng.num, prepCrop(bmp, lay.num[i], sx, sy, 3, true));
+    lines.push(judgeLine(i, nt, nu, countYellowPips(bmp, lay.pip[i], sx, sy)));
+  }
+  await setWpn(eng, KOR_WHITELIST + '무결순수·');
+  const head = await ocrOf(eng.wpn, prepCrop(bmp, lay.head, sx, sy, 3));
+  fuseHeader(lines, head);
+  const score = lines.reduce((s, l) => s + (l.exact ? 2 : l.fail ? -2 : 0) + (l.lvOk ? 1 : 0), 0);
+  return { key: 'C', lines, score, head, lay };
+}
+/* ================= 창고 화면 장착 무기 칸 읽기 ================= */
+/* 무기 칸에서 밝은 글자 줄을 찾는다 (위: 무기 이름, 아래: 장착 완료). 좌표는 1920 기준 */
+function lineBoxes(bmp, r, sx, sy) {
+  const { L, w, h } = regionLum(bmp, r, sx, sy);
+  const s = Float32Array.from(L).sort(), bg = s[Math.floor(s.length * 0.4)];
+  const thr = Math.min(230, Math.max(bg + 45, 100));   // 화면이 덜 밝아진 순간에 찍혀도 읽히게
+  const rows = new Array(h).fill(0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (L[y * w + x] > thr) rows[y]++;
+  const gap = Math.max(1, Math.round(2 * sy)), minH = Math.max(5, Math.round(8 * sy));
+  const runs = []; let a = -1, b = -1;
+  for (let y = 0; y < h; y++) {
+    if (rows[y] < 2) continue;
+    if (a >= 0 && y - b <= gap + 1) b = y; else { if (a >= 0) runs.push([a, b]); a = b = y; }
+  }
+  if (a >= 0) runs.push([a, b]);
+  const out = [];
+  for (const [y0, y1] of runs) {
+    if (y1 - y0 + 1 < minH) continue;
+    let x0 = w, x1 = -1;
+    for (let y = y0; y <= y1; y++) for (let x = 0; x < w; x++) if (L[y * w + x] > thr) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+    if (x1 - x0 < minH) continue;
+    out.push({ rect: [r[0] + x0 / sx, r[1] + y0 / sy, (x1 - x0 + 1) / sx, (y1 - y0 + 1) / sy], ratio: (x1 - x0 + 1) / (y1 - y0 + 1), bg });
+  }
+  return out;
+}
+const padR = (q, p, py = Math.ceil(p / 2)) => [q[0] - p, q[1] - py, q[2] + p * 2, q[3] + py * 2];
+const charsOf = names => [...new Set(names.join('').replace(/\s/g, ''))].join('') + ' ';
+async function readWeapon(bmp, eng, sx, sy, code) {
+  const all = db.weapons.map(w => w.name);
+  const cands = db.weapons.filter(w => patMatch(w.pattern, code)).map(w => w.name);
+  const boxes = lineBoxes(bmp, LAYOUTS.A.wpn, sx, sy);
+  const v = { t: [], ww: 0, eq: 0 };
+  if (!boxes.length) {                       // 글자 줄이 없으면 장착되지 않은 기질
+    await setWpn(eng, charsOf(all.concat('장착완료')), '6');
+    const t = await ocrOf(eng.wpn, prepCrop(bmp, LAYOUTS.A.wpn, sx, sy, 2.5));
+    if (t) v.t = t.split('\n');
+    v.eq = v.t.some(isDone) ? 1 : 0;
+    return v;
+  }
+  const nameBox = boxes[0], doneBox = boxes.length > 1 ? boxes[boxes.length - 1] : null;
+  if (!doneBox) {                            // 줄이 하나뿐이면 "장착 완료"만 있는지 먼저 본다
+    await setWpn(eng, '장착완료 ');
+    const t = await ocrOf(eng.wpn, prepCrop(bmp, padR(nameBox.rect, 6), sx, sy, 3));
+    if (isDone(t) && toJamo(t).length <= 8) { v.eq = 1; v.d = t; return v; }
+  }
+  const R = padR(nameBox.rect, 6), mid = Math.round((nameBox.bg + 255) / 2);
+  // 후보가 여럿이면 후보 이름의 글자만 허용해 한 번, 전체 무기 글자로 한 번 읽는다
+  for (const names of cands.length > 1 ? [cands, all] : [all]) {
+    await setWpn(eng, charsOf(names) + '.:·');
+    v.t.push(await ocrOf(eng.wpn, prepCrop(bmp, R, sx, sy, 3)));
+    v.t.push(await ocrOf(eng.wpn, prepCrop(bmp, R, sx, sy, 4, false, mid)));
+  }
+  v.ww = Math.round(nameBox.ratio * 100) / 100;
+  if (doneBox) {
+    await setWpn(eng, '장착완료 ');
+    v.d = await ocrOf(eng.wpn, prepCrop(bmp, padR(doneBox.rect, 6), sx, sy, 3));
+    // 둘째 줄은 장착했을 때만 나온다. 글자를 못 읽어도 "장착 완료" 폭(가로/세로 약 4)이면 장착으로 본다
+    v.eq = isDone(v.d) || (doneBox.ratio > 3.2 && doneBox.ratio < 5.4) ? 1 : 0;
+  }
+  if (!v.eq) v.eq = v.t.some(isDone) ? 1 : 0;
+  v.t = v.t.filter(Boolean);
+  return v;
+}
 async function processFile(file, eng) {
   const fkey = file.name + '|' + file.size + '|' + file.lastModified;
   if ($('skipSeen').checked && db.seen[fkey]) return 'skip';
@@ -269,28 +459,31 @@ async function processFile(file, eng) {
   try {
     const sx = bmp.width / 1920, sy = bmp.height / 1080;
     const ratioOk = Math.abs(bmp.width / bmp.height - 16 / 9) < 0.03;
-    const key = detectLayout(bmp, sx, sy);
-    let res = await analyze(bmp, key, eng, sx, sy);
-    if (res.score < 6) {
-      const alt = await analyze(bmp, key === 'A' ? 'B' : 'A', eng, sx, sy);
-      if (alt.score > res.score) res = alt;
+    let res = null;
+    const pop = findRewardPopup(bmp, sx, sy);           // 보상 획득 화면
+    if (pop) res = await analyzeC(bmp, layoutC(pop.x0), eng, sx, sy);
+    if (!res || res.score < 6) {
+      const key = detectLayout(bmp, sx, sy);
+      let r2 = await analyze(bmp, key, eng, sx, sy);
+      if (r2.score < 6) { const alt = await analyze(bmp, key === 'A' ? 'B' : 'A', eng, sx, sy); if (alt.score > r2.score) r2 = alt; }
+      if (!res || r2.score > res.score) res = r2;
     }
+    const code = res.lines.map(l => l.idx);
     // 창고 화면이면 오른쪽 아래의 장착 무기 이름도 읽는다
-    let wText = '';
-    if (res.key === 'A' && eng.wpn) {
-      const wr = await eng.wpn.recognize(prepCrop(bmp, LAYOUTS.A.wpn, sx, sy, 2.5));
-      wText = (wr.data.text || '').trim();
-    }
+    const wv = res.key === 'A' && eng.wpn ? await readWeapon(bmp, eng, sx, sy, code) : null;
+    const wText = wv ? [...wv.t, wv.d || ''].filter(Boolean).join('\n') : '';
     const allGood = ratioOk && res.lines.every(l => l.exact && l.lvOk);
     const item = {
-      id: db.nextId++, c: res.lines.map(l => l.idx), l: res.lines.map(l => l.lv), src: file.name, fk: fkey,
+      id: db.nextId++, c: code, l: res.lines.map(l => l.lv), src: file.name, fk: fkey,
       st: allGood ? 'ok' : 'check', t: Date.now(),
       ocr: { k: res.key, r: ratioOk ? 1 : 0, lines: res.lines.map(l => [l.nameText, l.numText, l.pips]), w: wText } // 다시 판별용 원문
     };
+    if (wv) item.ocr.wv = wv;
+    if (res.key === 'C') item.ocr.h = res.head || '';
     judgeWeapon(item, wText);
     db.items.push(item);
     db.seen[fkey] = 1;
-    thumbs.set(item.id, makeThumb(bmp, LAYOUTS[res.key].thumb, sx, sy));
+    thumbs.set(item.id, makeThumb(bmp, res.key === 'C' ? res.lay.thumb : LAYOUTS[res.key].thumb, sx, sy));
     if (res.key === 'A' && (item.wn || item.why)) wthumbs.set(item.id, makeThumb(bmp, LAYOUTS.A.wpn, sx, sy));
     if (applyScanEquip(item)) item._eq = 1;
     return item;
@@ -301,6 +494,7 @@ const ocrText = i => i.ocr ? `[${LAYOUTS[i.ocr.k] ? LAYOUTS[i.ocr.k].label : '?'
 function rematch(it) {
   if (!it.ocr) return false;
   const lines = it.ocr.lines.map((l, i) => judgeLine(i, l[0] || '', l[1] || '', l[2] || 0));
+  if (it.ocr.k === 'C' && it.ocr.h) fuseHeader(lines, it.ocr.h);
   it.c = lines.map(l => l.idx); it.l = lines.map(l => l.lv);
   it.st = it.ocr.r && lines.every(l => l.exact && l.lvOk) ? 'ok' : 'check';
   judgeWeapon(it, it.ocr.w || '');
