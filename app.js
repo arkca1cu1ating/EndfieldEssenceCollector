@@ -15,7 +15,10 @@ const MAXLV = [6, 6, 3];                         // 1·2번째 +1~+6, 3번째 +1
 const COST = [[30, 60, 120, 250, 450], [30, 60, 120, 250, 450], [120, 300]]; // 단계별 업그레이드 비용
 const MAX_REM = 910 + 910 + 420;                 // 111 기질의 남은 재화
 const LOG_MAX = 60;                              // 교체 안내 보관 개수
-/* 1920x1080 기준 좌표 [x, y, w, h]. 다른 16:9 해상도는 비율로 환산 */
+/* 1920x1080 기준 좌표 [x, y, w, h].
+   게임 화면은 가로 폭을 기준으로 커지고 작아진다. 그래서 x·y 모두 (사진 너비 / 1920)을 곱한다.
+   16:10(예: 1920x1200)은 16:9보다 아래로 oy(= 사진 높이/배율 - 1080, 1920x1200이면 120)만큼 길다.
+   위쪽에 붙은 것(창고 목록·상세 패널 세 줄)은 그대로, 아래쪽에 붙은 것(장착 무기 칸·보상 팝업)은 oy만큼 내린다. */
 const LAYOUTS = {
   A: { // 귀중품 창고 화면 (오른쪽 상세 패널)
     label: '창고',
@@ -44,6 +47,18 @@ const REWARD = {
   pipX: 23, pipDy: 24, pipW: 175,                    // 노란 빗금 막대 (이름 가운데에서 아래로 pipDy)
   thumbY: 798, thumbH: 218
 };
+/* 화면비 허용 범위: 16:10(1.6) ~ 16:9(1.78) */
+const ratioOkOf = (w, h) => { const r = w / h; return r > 1.58 && r < 1.8; };
+const shiftR = (r, oy) => { const q = r.slice(); q[1] += oy; return q; };
+/* 창고 화면 장착 무기 칸. 16:10이면 바로 위에 "기질 찜 목록 선택 무기" 줄이 있어 위쪽을 조금 줄인다 */
+const wpnRect = oy => oy > 20 ? [LAYOUTS.A.wpn[0], LAYOUTS.A.wpn[1] + oy + 8, LAYOUTS.A.wpn[2], LAYOUTS.A.wpn[3] - 8] : LAYOUTS.A.wpn;
+/* 식각 화면(B)은 16:10 예시가 없어 위치를 모른다. 위 고정·가운데·아래 고정을 모두 시도한다 */
+const bOffsets = oy => oy > 20 ? [Math.round(oy / 2), 0, oy] : [0];
+function layOf(key, oy) {
+  const L = LAYOUTS[key];
+  if (key !== 'B' || !oy) return L;
+  return { label: L.label, name: L.name.map(r => shiftR(r, oy)), num: L.num.map(r => shiftR(r, oy)), pip: L.pip.map(r => shiftR(r, oy)), thumb: shiftR(L.thumb, oy) };
+}
 /* ================= 상태 ================= */
 // weapons는 data/weapons.json에서 채움 (저장 안 함). log = 교체 안내, lowCost = 파밍 3·4순위 기준
 let db = { items: [], seen: {}, nextId: 1, weapons: [], equips: {}, siteOff: {}, goal: 1, log: [], lowCost: 1000 };
@@ -240,10 +255,13 @@ function regionLum(bmp, r, sx, sy) {
 }
 function stats(L) { let s = 0, q = 0; for (const v of L) { s += v; q += v * v; } const m = s / L.length; return { mean: m, std: Math.sqrt(Math.max(0, q / L.length - m * m)) }; }
 /* 화면 유형 판별: 식각 화면은 막대 영역이 균일한 회색 */
-function detectLayout(bmp, sx, sy) {
-  const a = stats(regionLum(bmp, [1220, 640, 190, 75], sx, sy).L);
-  const b = stats(regionLum(bmp, [1220, 755, 190, 75], sx, sy).L);
-  return (a.std < 14 && b.std < 14 && a.mean > 45 && a.mean < 160) ? 'B' : 'A';
+function detectLayout(bmp, sx, sy, oy = 0) {
+  for (const o of bOffsets(oy)) {
+    const a = stats(regionLum(bmp, [1220, 640 + o, 190, 75], sx, sy).L);
+    const b = stats(regionLum(bmp, [1220, 755 + o, 190, 75], sx, sy).L);
+    if (a.std < 14 && b.std < 14 && a.mean > 45 && a.mean < 160) return { key: 'B', o };
+  }
+  return { key: 'A', o: 0 };
 }
 /* OCR용 전처리: 확대 → 회색조 → Otsu 이진화 → 흰 배경에 검은 글자
    dark = true면 밝은 바탕의 어두운 글자(보상 화면), thr를 주면 그 밝기로 자른다 */
@@ -297,26 +315,26 @@ function judgeLine(i, nameText, numText, pips) {
   const lvOk = raw >= 1 && raw <= MAXLV[i] && ocrLv === pips;
   return { idx: m.idx, exact: m.exact, fail: m.fail, lv: Math.min(MAXLV[i], Math.max(1, raw)), lvOk, nameText, numText, pips };
 }
-async function analyze(bmp, key, eng, sx, sy) {
-  const lay = LAYOUTS[key], lines = [];
+async function analyze(bmp, key, eng, sx, sy, o = 0) {
+  const lay = layOf(key, o), lines = [];
   for (let i = 0; i < 3; i++) {
     const nameRes = await eng.kor.recognize(prepCrop(bmp, lay.name[i], sx, sy));
     const numRes = await eng.num.recognize(prepCrop(bmp, lay.num[i], sx, sy));
     lines.push(judgeLine(i, (nameRes.data.text || '').trim(), (numRes.data.text || '').trim(), countPips(bmp, lay.pip[i], sx, sy)));
   }
   const score = lines.reduce((s, l) => s + (l.exact ? 2 : l.fail ? -2 : 0) + (l.lvOk ? 1 : 0), 0);
-  return { key, lines, score };
+  return { key, lines, score, lay };
 }
 /* ================= 보상 획득 화면 (노란 머리줄 "무결 기질 · ○○" 팝업) =================
    팝업 위치가 매번 달라서 노란 머리줄을 찾아 좌표를 정한다. 좌표는 1920 기준. */
 const isYellow = (d, i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; return r > 190 && g > 120 && g < 250 && b < 120 && r - b > 100; };
-function findRewardPopup(bmp, sx, sy) {
+function findRewardPopup(bmp, sx, sy, oy = 0) {
   const W = bmp.width, c = mkCanvas(W, 1), ctx = c.getContext('2d', { willReadFrequently: true });
   const gapMax = Math.max(3, Math.round(12 * sx));
   let best = null;
   for (const y0 of REWARD.scanY) {           // 머리줄 글자(흰색)를 피해 위·아래 가장자리 행만 본다
     ctx.clearRect(0, 0, W, 1);
-    ctx.drawImage(bmp, 0, Math.round(y0 * sy), W, 1, 0, 0, W, 1);
+    ctx.drawImage(bmp, 0, Math.round((y0 + oy) * sy), W, 1, 0, 0, W, 1);
     const d = ctx.getImageData(0, 0, W, 1).data;
     let start = -1, last = -1;
     const close = () => { if (start >= 0) { const len = last - start + 1; if (!best || len > best.len) best = { x0: start, len }; } };
@@ -329,10 +347,15 @@ function findRewardPopup(bmp, sx, sy) {
   if (!best) return null;
   const wid = best.len / sx;
   if (wid < REWARD.w * 0.8 || wid > REWARD.w * 1.15) return null;
-  return { x0: best.x0 / sx, w: wid };
+  return { x0: best.x0 / sx, w: wid, oy };
 }
-function layoutC(x0) {
-  const R = REWARD, X = d => x0 + d;
+/* 보상 팝업은 화면 아래쪽에 붙어 있다 (16:10이면 oy만큼 아래). 혹시 몰라 위 고정·가운데도 찾아본다 */
+function findRewardPopupAny(bmp, sx, sy, oy) {
+  for (const o of oy > 20 ? [oy, 0, Math.round(oy / 2)] : [0]) { const p = findRewardPopup(bmp, sx, sy, o); if (p) return p; }
+  return null;
+}
+function layoutC(x0, oy = 0) {
+  const R = { ...REWARD, headY: REWARD.headY + oy, lineY: REWARD.lineY.map(y => y + oy), thumbY: REWARD.thumbY + oy }, X = d => x0 + d;
   return {
     label: '보상',
     name: R.lineY.map(y => [X(R.nameX), y - R.nameH / 2, R.nameW, R.nameH]),
@@ -391,10 +414,10 @@ async function analyzeC(bmp, lay, eng, sx, sy) {
 }
 /* ================= 창고 화면 장착 무기 칸 읽기 ================= */
 /* 무기 칸에서 밝은 글자 줄을 찾는다 (위: 무기 이름, 아래: 장착 완료). 좌표는 1920 기준 */
-function lineBoxes(bmp, r, sx, sy) {
+function lineBoxes(bmp, r, sx, sy, thrMin = 0) {
   const { L, w, h } = regionLum(bmp, r, sx, sy);
   const s = Float32Array.from(L).sort(), bg = s[Math.floor(s.length * 0.4)];
-  const thr = Math.min(230, Math.max(bg + 45, 100));   // 화면이 덜 밝아진 순간에 찍혀도 읽히게
+  const thr = Math.max(thrMin, Math.min(230, Math.max(bg + 45, 100)));   // 화면이 덜 밝아진 순간에 찍혀도 읽히게
   const rows = new Array(h).fill(0);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (L[y * w + x] > thr) rows[y]++;
   const gap = Math.max(1, Math.round(2 * sy)), minH = Math.max(5, Math.round(8 * sy));
@@ -416,14 +439,18 @@ function lineBoxes(bmp, r, sx, sy) {
 }
 const padR = (q, p, py = Math.ceil(p / 2)) => [q[0] - p, q[1] - py, q[2] + p * 2, q[3] + py * 2];
 const charsOf = names => [...new Set(names.join('').replace(/\s/g, ''))].join('') + ' ';
-async function readWeapon(bmp, eng, sx, sy, code) {
+async function readWeapon(bmp, eng, sx, sy, code, oy = 0) {
+  const WR = wpnRect(oy);
   const all = db.weapons.map(w => w.name);
   const cands = db.weapons.filter(w => patMatch(w.pattern, code)).map(w => w.name);
-  const boxes = lineBoxes(bmp, LAYOUTS.A.wpn, sx, sy);
+  let boxes = lineBoxes(bmp, WR, sx, sy);
+  // 두 줄이 하나로 붙어 보이면(예: 화면 오른쪽 아래의 흐린 "Windows 정품 인증" 글씨가 두 줄 사이에 겹침)
+  // 흐린 글씨를 빼는 높은 기준으로 다시 찾는다. 글자 한 줄 높이는 1920 기준 약 22px
+  if (boxes.some(b => b.rect[3] > 34)) { const b2 = lineBoxes(bmp, WR, sx, sy, 150); if (b2.length >= boxes.length) boxes = b2; }
   const v = { t: [], ww: 0, eq: 0 };
   if (!boxes.length) {                       // 글자 줄이 없으면 장착되지 않은 기질
     await setWpn(eng, charsOf(all.concat('장착완료')), '6');
-    const t = await ocrOf(eng.wpn, prepCrop(bmp, LAYOUTS.A.wpn, sx, sy, 2.5));
+    const t = await ocrOf(eng.wpn, prepCrop(bmp, WR, sx, sy, 2.5));
     if (t) v.t = t.split('\n');
     v.eq = v.t.some(isDone) ? 1 : 0;
     return v;
@@ -457,20 +484,25 @@ async function processFile(file, eng) {
   if ($('skipSeen').checked && db.seen[fkey]) return 'skip';
   const bmp = await createImageBitmap(file);
   try {
-    const sx = bmp.width / 1920, sy = bmp.height / 1080;
-    const ratioOk = Math.abs(bmp.width / bmp.height - 16 / 9) < 0.03;
+    // 가로 폭 기준 배율 하나로 x·y를 모두 환산한다. oy = 16:9보다 아래로 더 긴 만큼 (16:10이면 120)
+    const sx = bmp.width / 1920, sy = sx;
+    const oy = Math.max(0, Math.round(bmp.height / sx - 1080));
+    const ratioOk = ratioOkOf(bmp.width, bmp.height);
     let res = null;
-    const pop = findRewardPopup(bmp, sx, sy);           // 보상 획득 화면
-    if (pop) res = await analyzeC(bmp, layoutC(pop.x0), eng, sx, sy);
+    const pop = findRewardPopupAny(bmp, sx, sy, oy);    // 보상 획득 화면
+    if (pop) res = await analyzeC(bmp, layoutC(pop.x0, pop.oy), eng, sx, sy);
     if (!res || res.score < 6) {
-      const key = detectLayout(bmp, sx, sy);
-      let r2 = await analyze(bmp, key, eng, sx, sy);
-      if (r2.score < 6) { const alt = await analyze(bmp, key === 'A' ? 'B' : 'A', eng, sx, sy); if (alt.score > r2.score) r2 = alt; }
+      const det = detectLayout(bmp, sx, sy, oy);
+      let r2 = await analyze(bmp, det.key, eng, sx, sy, det.o);
+      if (r2.score < 6) {
+        const alts = det.key === 'A' ? bOffsets(oy).map(o => ['B', o]) : [['A', 0], ...bOffsets(oy).filter(o => o !== det.o).map(o => ['B', o])];
+        for (const [k, o] of alts) { const alt = await analyze(bmp, k, eng, sx, sy, o); if (alt.score > r2.score) r2 = alt; if (r2.score >= 6) break; }
+      }
       if (!res || r2.score > res.score) res = r2;
     }
     const code = res.lines.map(l => l.idx);
     // 창고 화면이면 오른쪽 아래의 장착 무기 이름도 읽는다
-    const wv = res.key === 'A' && eng.wpn ? await readWeapon(bmp, eng, sx, sy, code) : null;
+    const wv = res.key === 'A' && eng.wpn ? await readWeapon(bmp, eng, sx, sy, code, oy) : null;
     const wText = wv ? [...wv.t, wv.d || ''].filter(Boolean).join('\n') : '';
     const allGood = ratioOk && res.lines.every(l => l.exact && l.lvOk);
     const item = {
@@ -483,13 +515,13 @@ async function processFile(file, eng) {
     judgeWeapon(item, wText);
     db.items.push(item);
     db.seen[fkey] = 1;
-    thumbs.set(item.id, makeThumb(bmp, res.key === 'C' ? res.lay.thumb : LAYOUTS[res.key].thumb, sx, sy));
-    if (res.key === 'A' && (item.wn || item.why)) wthumbs.set(item.id, makeThumb(bmp, LAYOUTS.A.wpn, sx, sy));
+    thumbs.set(item.id, makeThumb(bmp, res.lay.thumb, sx, sy));
+    if (res.key === 'A' && (item.wn || item.why)) wthumbs.set(item.id, makeThumb(bmp, wpnRect(oy), sx, sy));
     if (applyScanEquip(item)) item._eq = 1;
     return item;
   } finally { bmp.close && bmp.close(); }
 }
-const ocrText = i => i.ocr ? `[${LAYOUTS[i.ocr.k] ? LAYOUTS[i.ocr.k].label : '?'}] ` + i.ocr.lines.map(l => `${l[0] || '?'} / ${l[1] || '?'} (눈금 ${l[2]})`).join(' · ') + (i.ocr.r ? '' : ' · 16:9 아님') + (i.ocr.w ? ` · 무기 칸: ${i.ocr.w.replace(/\s*\n\s*/g, ' / ')}` : '') : '';
+const ocrText = i => i.ocr ? `[${LAYOUTS[i.ocr.k] ? LAYOUTS[i.ocr.k].label : '?'}] ` + i.ocr.lines.map(l => `${l[0] || '?'} / ${l[1] || '?'} (눈금 ${l[2]})`).join(' · ') + (i.ocr.r ? '' : ' · 16:9·16:10 아님') + (i.ocr.w ? ` · 무기 칸: ${i.ocr.w.replace(/\s*\n\s*/g, ' / ')}` : '') : '';
 /* 저장된 OCR 원문으로 다시 판별 (새 판별 규칙 적용) */
 function rematch(it) {
   if (!it.ocr) return false;

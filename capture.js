@@ -10,6 +10,12 @@ const CAP_BATCH = 25;          // 사진을 이만큼씩 받아 스캔 (메모�
 const CAP_STATE = { idle: '대기', countdown: '곧 시작', running: '촬영 중', done: '완료', stopped: '중지됨', error: '오류' };
 const cap = { ok: false, st: null, poll: null, loading: false };
 const HELPER_EXE = 'EssenceCaptureHelper.exe';
+const CAP_MODE_KEY = 'essence-cap-mode';   // 마지막으로 고른 촬영 모드 (기질 데이터와 별도 저장)
+const CAP_MODES = {
+  bag: { name: '기존', guide: '<b>귀중품 창고 › 무기 기질</b> 목록을 맨 위로 올려 두세요' },
+  farm: { name: '파밍', guide: '<b>응집점 보상 획득 화면</b>을 띄워 두세요 (설명 창은 닫힌 상태)' }
+};
+const capMode = () => (CAP_MODES[$('capMode').value] ? $('capMode').value : 'bag');
 /* 도우미 exe 받을 주소.
    GitHub Pages(사용자.github.io/저장소)에서 열었으면 그 저장소의 최신 릴리스, 아니면 tools 폴더의 exe */
 function helperUrl() {
@@ -36,7 +42,7 @@ function capRender() {
   $('capStop').disabled = !running;
   $('capStart').disabled = running;
   if (!cap.ok || !s) return;
-  capShow(`<b>도우미 연결됨</b> · ${CAP_STATE[s.state] || esc(s.state)}${s.msg ? ' · ' + esc(s.msg) : ''}${s.count ? ` · 이번 촬영 ${s.count}장` : ''}
+  capShow(`<b>도우미 연결됨</b>${s.mode && CAP_MODES[s.mode] ? ` · [${CAP_MODES[s.mode].name}]` : ''} · ${CAP_STATE[s.state] || esc(s.state)}${s.msg ? ' · ' + esc(s.msg) : ''}${s.count ? ` · 이번 촬영 ${s.count}장` : ''}
     <br><span class="hint">저장 폴더: ${esc(s.folder || '')}</span>`, s.state === 'error' ? 'err' : 'ok');
 }
 async function capConnect(quiet) {
@@ -54,16 +60,18 @@ function capNotice(sec) {
   const el = $('capNotice');
   if (sec == null) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
-  el.innerHTML = `<b>${Math.max(0, Math.ceil(sec))}</b><span>초 뒤에 스크린샷을 반복해서 찍습니다.<br>지금 게임으로 전환해 <b>귀중품 창고 › 무기 기질</b> 목록을 맨 위로 올려 두세요. 멈추기: <b>F8</b></span>`;
+  const m = CAP_MODES[(cap.st && cap.st.mode) || capMode()] || CAP_MODES.bag;
+  el.innerHTML = `<b>${Math.max(0, Math.ceil(sec))}</b><span>초 뒤에 <b>${m.name}</b> 모드로 스크린샷을 반복해서 찍습니다.<br>지금 게임으로 전환해 ${m.guide}. 멈추기: <b>F8</b></span>`;
 }
 async function capStart() {
   if (busy) return toast('스캔이 끝난 뒤에 시작하세요');
   if (!(await capConnect())) return;
   try {
-    const r = await capJSON('/start?delay=' + CAP_DELAY);
+    const r = await capJSON(`/start?delay=${CAP_DELAY}&mode=${capMode()}`);
     if (!r.ok) return toast(r.msg || '시작하지 못했습니다');
     cap.st = r; capRender(); capNotice(CAP_DELAY);
-    toast(`${CAP_DELAY}초 뒤에 스크린샷을 반복해서 찍습니다`);
+    if (!r.mode && capMode() !== 'bag') toast('도우미가 이전 버전이라 기존 모드로 찍습니다. 새 EssenceCaptureHelper.exe로 바꾸세요');
+    else toast(`[${CAP_MODES[capMode()].name}] ${CAP_DELAY}초 뒤에 스크린샷을 반복해서 찍습니다`);
     capWatch();
   } catch (e) { toast('시작 요청 실패: ' + e.message); }
 }
@@ -116,5 +124,8 @@ function initCapture() {
   $('capStop').addEventListener('click', capStop);
   $('capLoad').addEventListener('click', () => capLoad(''));
   $('capStop').disabled = true;
+  const sel = $('capMode');
+  try { const v = localStorage.getItem(CAP_MODE_KEY); if (CAP_MODES[v]) sel.value = v; } catch (e) { /* 저장 못 해도 동작 */ }
+  sel.addEventListener('change', () => { try { localStorage.setItem(CAP_MODE_KEY, sel.value); } catch (e) { /* 무시 */ } });
   const dl = $('helperDl'); if (dl) dl.href = helperUrl();
 }
