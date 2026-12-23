@@ -3,9 +3,13 @@
 기질 자동 촬영 도우미 (Windows 전용)
 
 - EssenceCaptureHelper.exe로 묶어 쓰거나, Python으로 이 파일을 직접 실행한다.
-- 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
-- 한 줄을 다 찍으면 목록을 한 줄 높이만큼 끌어 올려 다음 줄을 맨 위로 올린다.
-- 노란색(5성) 기질만 찍고, 보라색(4성) 기질이 나오면 멈춘다.
+- 촬영 모드 두 가지
+  · 기존: 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
+          한 줄을 다 찍으면 목록을 한 줄 높이만큼 끌어 올려 다음 줄을 맨 위로 올린다.
+          노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춘다. ("4성 이하도 찍기"를 켜면 끝까지 찍는다)
+  · 파밍: 응집점 보상 획득 화면에서 노란색(무결) 기질을 하나씩 눌러 설명 창이 뜬 화면을 찍는다.
+- 화면비 16:10(기본)과 16:9를 모두 지원한다. 게임 화면은 가로 폭 기준으로 커지므로
+  좌표는 1920 폭 기준 값에 (화면 너비 / 1920)을 곱하고, 화면 아래쪽에 붙은 것은 16:9보다 더 긴 만큼 내린다.
 - 기질 스캐너 웹페이지가 http://127.0.0.1:8765 로 시작·중지하고 찍은 사진을 가져간다.
 
 필요: Python 3.9 이상, pip install pillow numpy
@@ -75,16 +79,29 @@ MAX_SHOTS = 3000           # 한 번에 찍는 최대 장수
 JPEG_QUALITY = 95          # 저장 화질 (웹 OCR용, 4:4:4로 저장)
 STOP_KEY = 0x77            # F8
 
-# 1920x1080 기준 좌표. 다른 16:9 해상도는 비율로 환산한다.
+# 1920 폭 기준 좌표 (16:9 = 1920x1080, 16:10 = 1920x1200).
+# 위쪽에 붙은 것(목록 위치·카드 크기·상세 패널 세 줄)은 두 화면비에서 같고,
+# 아래쪽에 붙은 것(목록 아래 끝·장착 무기 칸)은 16:10에서 120만큼 아래에 있다 → Screen.YB()로 환산한다.
 G_LEFT = 54.0              # 첫 열 카드의 왼쪽 x
 G_PITCH_X = 155.5          # 열 간격
 G_CARD_W = 143.0           # 카드 너비
 G_COLS = 9
 G_TOP = 118.0              # 목록이 보이는 영역의 위쪽 y
-G_BOTTOM = 955.0           # 목록이 보이는 영역의 아래쪽 y
+G_BOTTOM = 955.0           # 목록이 보이는 영역의 아래쪽 y (16:9 기준, 아래쪽에 붙음)
 G_CARD_H = 144.0           # 카드 높이 (아래 색 띠 끝 기준)
 G_PITCH_Y = 155.7          # 줄 간격
-PANEL = (1480, 80, 1900, 960)   # 오른쪽 상세 패널 (눌렀을 때 바뀌었는지 확인)
+PANEL = (1480, 80, 1900, 960)   # 오른쪽 상세 패널 (눌렀을 때 바뀌었는지 확인). 아래 끝은 아래쪽에 붙음
+WPN_BOX = (1553, 875, 312, 85)  # 장착 무기 칸 (테스트 그림 표시용, 아래쪽에 붙음)
+
+# 파밍 모드: 보상 획득 화면 (1920 폭 기준. 카드 묶음은 화면 가운데, 설명 창은 화면 아래쪽에 붙음)
+R_CARD_W = 144.0           # 보상 카드 너비
+R_CARD_H = 143.0           # 보상 카드 높이 (아래 색 띠 끝 기준)
+R_PITCH_X = 176.0          # 카드 가로 간격
+R_POP_W = 438.0            # 설명 창 너비 (노란 머리줄)
+R_POP_TOP = 338.0          # 16:9에서 설명 창 머리줄 위쪽 y (16:10이면 +120)
+R_PIP_DY = (541, 597, 653) # 머리줄 위쪽에서 세 줄 눈금 막대까지의 거리
+R_PIP_X = (23, 90)         # 머리줄 왼쪽 끝에서 첫 눈금이 있는 가로 범위
+BAG_ALL = False            # 기존 모드에서 4성 이하도 찍을지 (창에서 바꿈)
 
 user32 = ctypes.windll.user32
 MOUSE_MOVE, MOUSE_LEFTDOWN, MOUSE_LEFTUP, MOUSE_WHEEL = 0x0001, 0x0002, 0x0004, 0x0800
@@ -165,15 +182,32 @@ def drag(x, y, dy):
 
 
 class Screen:
+    """가로 폭 기준 배율 s 하나로 x·y를 환산한다. dy = 16:9보다 아래로 더 긴 만큼 (1920 기준, 16:10이면 120)"""
+
     def __init__(self, img):
         self.W, self.H = img.size
-        self.sx, self.sy = self.W / 1920, self.H / 1080
+        self.s = self.W / 1920
+        self.sx = self.sy = self.s
+        self.dy = max(0.0, self.H / self.s - 1080)
 
     def X(self, v):
-        return v * self.sx
+        return v * self.s
 
-    def Y(self, v):
-        return v * self.sy
+    def Y(self, v):            # 화면 위쪽에 붙은 것
+        return v * self.s
+
+    def YB(self, v):           # 화면 아래쪽에 붙은 것
+        return (v + self.dy) * self.s
+
+    def YC(self, v):           # 화면 세로 가운데에 붙은 것
+        return (v + self.dy / 2) * self.s
+
+    def ratio_ok(self):
+        return 1.58 < self.W / self.H < 1.80   # 16:10(1.6) ~ 16:9(1.78)
+
+    def ratio_name(self):
+        r = self.W / self.H
+        return '16:10' if abs(r - 1.6) < 0.03 else '16:9' if abs(r - 16 / 9) < 0.03 else f'{r:.2f}:1'
 
 
 def grab():
@@ -192,7 +226,7 @@ def colored(a):
 def find_rows(arr, S):
     """첫 열 카드 아래쪽의 색 띠를 찾아 줄마다 띠의 아래 끝 y를 돌려준다."""
     x0, x1 = int(S.X(G_LEFT + 12)), int(S.X(G_LEFT + G_CARD_W - 12))
-    y0, y1 = max(0, int(S.Y(G_TOP - 30))), min(arr.shape[0], int(S.Y(G_BOTTOM + 30)))
+    y0, y1 = max(0, int(S.Y(G_TOP - 30))), min(arr.shape[0], int(S.YB(G_BOTTOM + 30)))
     frac = colored(arr[y0:y1, x0:x1]).mean(axis=1)
     rows, start, last = [], None, 0
     for i, f in enumerate(list(frac) + [0.0]):
@@ -224,7 +258,11 @@ def card_color(arr, S, col, yb):
     m = colored(sub)
     if m.mean() < 0.5:
         return 'none', None
-    r, g, b = sub[m].mean(axis=0)
+    return hue_name(sub[m].mean(axis=0))
+
+
+def hue_name(rgb):
+    r, g, b = rgb
     h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
     hue = h * 360
     if 36 <= hue <= 70:
@@ -243,7 +281,7 @@ def card_color(arr, S, col, yb):
 def est_shift(prev, cur, prev_rows, cur_rows, S):
     """스크롤 전후 화면을 비교해 목록이 위로 움직인 픽셀 수를 구한다 (아래로 움직였으면 음수)."""
     x0 = int(S.X(G_LEFT)); x1 = int(S.X(G_LEFT + (G_COLS - 1) * G_PITCH_X + G_CARD_W))
-    y0 = int(S.Y(G_TOP)); y1 = int(S.Y(G_BOTTOM))
+    y0 = int(S.Y(G_TOP)); y1 = int(S.YB(G_BOTTOM))
     P = prev[y0:y1, x0:x1:2].astype(np.int16)
     C = cur[y0:y1, x0:x1:2].astype(np.int16)
     n = P.shape[0]
@@ -268,14 +306,14 @@ def est_shift(prev, cur, prev_rows, cur_rows, S):
 
 
 def panel_sig(arr, S):
-    x0, y0, x1, y1 = (int(S.X(PANEL[0])), int(S.Y(PANEL[1])), int(S.X(PANEL[2])), int(S.Y(PANEL[3])))
+    x0, y0, x1, y1 = (int(S.X(PANEL[0])), int(S.Y(PANEL[1])), int(S.X(PANEL[2])), int(S.YB(PANEL[3])))
     return arr[y0:y1:4, x0:x1:4].astype(np.int16)
 
 
 def grid_sig(arr, S):
     """카드 목록 영역 (선택 테두리가 바뀌었는지 확인)"""
     x0, x1 = int(S.X(G_LEFT)), int(S.X(G_LEFT + (G_COLS - 1) * G_PITCH_X + G_CARD_W))
-    y0, y1 = int(S.Y(G_TOP)), int(S.Y(G_BOTTOM))
+    y0, y1 = int(S.Y(G_TOP)), int(S.YB(G_BOTTOM))
     return arr[y0:y1:3, x0:x1:3].astype(np.int16)
 
 
@@ -300,6 +338,11 @@ def snap(y, rows, S):
 
 
 # ================= 촬영 =================
+MODES = {'bag': '기존', 'farm': '파밍'}
+GUIDE = {'bag': '게임의 귀중품 창고 › 무기 기질 목록을 맨 위로 올려 두세요',
+         'farm': '게임의 응집점 보상 획득 화면을 띄워 두세요 (설명 창은 닫힌 상태)'}
+
+
 class Ctrl:
     """촬영 상태. 웹 서버·GUI·촬영 스레드가 함께 쓴다."""
 
@@ -312,16 +355,21 @@ class Ctrl:
         self.thread = None
         self.debug_path = ''
         self.slow = 1.0                      # 느린 컴퓨터 보정 배수
+        self.mode = 'bag'                    # 'bag' = 기존(가방 전체), 'farm' = 파밍(보상 화면)
+        self.bag_all = BAG_ALL               # 기존 모드에서 4성 이하도 찍기
         try:
             with open(SETTINGS_PATH, encoding='utf-8') as f:
-                self.slow = max(1.0, min(5.0, float(json.load(f).get('slow', 1.0))))
+                st = json.load(f)
+            self.slow = max(1.0, min(5.0, float(st.get('slow', 1.0))))
+            self.mode = st.get('mode') if st.get('mode') in MODES else 'bag'
+            self.bag_all = bool(st.get('bag_all', BAG_ALL))
         except Exception:
             pass
 
     def save_settings(self):
         try:
             with open(SETTINGS_PATH, 'w', encoding='utf-8') as f:
-                json.dump({'slow': self.slow}, f)
+                json.dump({'slow': self.slow, 'mode': self.mode, 'bag_all': self.bag_all}, f)
         except Exception:
             pass
 
@@ -333,7 +381,7 @@ class Ctrl:
         with self.lock:
             return {'state': self.state, 'msg': self.msg, 'count': self.count, 'session': self.session,
                     'remain': round(self.remain, 1), 'folder': self.session_dir() if self.session else self.root_dir,
-                    'test': self.test, 'slow': self.slow}
+                    'test': self.test, 'slow': self.slow, 'mode': self.mode, 'bag_all': self.bag_all}
 
     def set(self, **kw):
         with self.lock:
@@ -343,15 +391,18 @@ class Ctrl:
     def session_dir(self):
         return os.path.join(self.root_dir, self.session)
 
-    def start(self, delay=START_DELAY, test=False):
+    def start(self, delay=START_DELAY, test=False, mode=None):
         with self.lock:
             if self.thread and self.thread.is_alive():
                 return False, '이미 실행 중입니다'
+            if mode in MODES and mode != self.mode:
+                self.mode = mode
+                threading.Thread(target=self.save_settings, daemon=True).start()
             self.stop_evt.clear()
             user32.GetAsyncKeyState(STOP_KEY)   # 이전에 누른 F8 기록 지우기
             self.session = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
             self.count, self.state, self.remain, self.test = 0, 'countdown', float(delay), test
-            self.msg = f'{delay}초 뒤에 ' + ('화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다')
+            self.msg = f'[{MODES[self.mode]}] {delay}초 뒤에 ' + ('화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다')
             self.thread = threading.Thread(target=self._run, args=(delay, test), daemon=True)
             self.thread.start()
         return True, 'ok'
@@ -396,8 +447,8 @@ class Ctrl:
             if test:
                 msg = run_test(self)
             else:
-                n, why = run_capture(self)
-                msg = f'{n}장 촬영 · {why}'
+                n, why = (run_farm if self.mode == 'farm' else run_capture)(self)
+                msg = f'[{MODES[self.mode]}] {n}장 촬영 · {why}'
             self.set(state='done', msg=msg)
         except Stopped:
             self.set(state='stopped', msg=f'중지했습니다 · {self.count}장 촬영')
@@ -434,14 +485,14 @@ class Ctrl:
 def drag_list(S, dist):
     """목록을 dist(실제 픽셀)만큼 위로 올린다. 목록 아래쪽을 잡고 위로 끈다."""
     mx = S.X(G_LEFT + 4.5 * G_PITCH_X)
-    y0 = S.Y(G_BOTTOM - 25)
+    y0 = S.YB(G_BOTTOM - 25)
     drag(mx, y0, -dist)
 
 
 def next_row(ctrl, S, arr, yb, top_yb):
     """다음 줄을 첫 줄 자리(top_yb)로 끌어 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환
     끈 거리만큼 목록이 움직이므로 보통 한 번에 맞는다. 실제로 움직인 거리는 화면 비교로 확인한다."""
-    top, bot, tol = S.Y(G_TOP), S.Y(G_BOTTOM), S.Y(6)
+    top, bot, tol = S.Y(G_TOP), S.YB(G_BOTTOM), S.Y(6)
     rows = find_rows(arr, S)
     ny = yb + S.Y(G_PITCH_Y)
     ny = snap(ny, rows, S) or ny
@@ -475,12 +526,17 @@ def next_row(ctrl, S, arr, yb, top_yb):
     return s2, arr, ''
 
 
+def check_ratio(S):
+    if not S.ratio_ok():
+        raise RuntimeError(f'화면 비율이 16:10·16:9가 아닙니다 ({S.W}x{S.H}). 게임을 주 모니터 전체 화면으로 띄우세요')
+
+
 def run_capture(ctrl):
+    """기존 모드: 귀중품 창고 › 무기 기질 목록을 차례로 찍는다"""
     img, arr = grab()
     S = Screen(img)
-    if abs(S.W / S.H - 16 / 9) > 0.03:
-        raise RuntimeError(f'화면 비율이 16:9가 아닙니다 ({S.W}x{S.H}). 게임을 주 모니터 전체 화면으로 띄우세요')
-    rows = [y for y in find_rows(arr, S) if y - S.Y(G_CARD_H) >= S.Y(G_TOP) - S.Y(6) and y <= S.Y(G_BOTTOM) + S.Y(6)]
+    check_ratio(S)
+    rows = [y for y in find_rows(arr, S) if y - S.Y(G_CARD_H) >= S.Y(G_TOP) - S.Y(6) and y <= S.YB(G_BOTTOM) + S.Y(6)]
     if not rows:
         raise RuntimeError('기질 줄을 찾지 못했습니다. 귀중품 창고 › 무기 기질 화면인지 확인하고 "화면 분석 테스트"를 해 보세요')
     yb, row_no = rows[0], 0
@@ -491,13 +547,14 @@ def run_capture(ctrl):
         row_no += 1
         for col in range(G_COLS):
             ctrl.check_stop()
+            want = (lambda c: c != 'none') if ctrl.bag_all else (lambda c: c == 'yellow')
             color, _ = card_color(arr, S, col, yb)
-            if color != 'yellow':
+            if not want(color):
                 # 로딩 중이라 잘못 본 것일 수 있으니 기다렸다가 한 번 더 본다
                 ctrl.wait(1.0)
                 _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 3.0)
                 color, _ = card_color(arr, S, col, yb)
-            if color != 'yellow':
+            if not want(color):
                 if color == 'purple':
                     return ctrl.count, '보라색(4성) 기질이 나와 멈췄습니다'
                 if color == 'none':
@@ -544,13 +601,240 @@ def run_capture(ctrl):
         yb = ny
 
 
+# ================= 파밍 모드 (보상 획득 화면) =================
+def yellowish(a):
+    """설명 창 머리줄·눈금의 노란색 (웹 app.js의 isYellow와 같은 기준)"""
+    a = a.astype(np.int16)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return (r > 190) & (g > 120) & (g < 250) & (b < 120) & (r - b > 100)
+
+
+def _runs(row, gap=0):
+    """True가 이어진 구간 [(시작, 끝+1)]. gap 이하로 끊긴 것은 잇는다"""
+    d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
+    st, en = np.where(d == 1)[0], np.where(d == -1)[0]
+    out = []
+    for a, b in zip(st, en):
+        if out and a - out[-1][1] <= gap:
+            out[-1][1] = b
+        else:
+            out.append([int(a), int(b)])
+    return out
+
+
+def find_popup(arr, S):
+    """보상 화면의 설명 창(노란 머리줄 \"무결 기질 · ○○\")을 찾는다. (머리줄 위쪽 y, 왼쪽 x) 또는 None"""
+    y0, y1 = int(S.Y(240)), min(arr.shape[0], int(S.YB(R_POP_TOP + 120)))
+    lo, hi = S.X(R_POP_W * 0.8), S.X(R_POP_W * 1.15)
+    sub = yellowish(arr[y0:y1])
+    cnt = sub.sum(axis=1)
+    for i in np.where(cnt >= lo)[0]:
+        for a, b in _runs(sub[i], gap=int(S.X(12))):
+            if lo <= b - a <= hi:
+                return y0 + int(i), a
+    return None
+
+
+def popup_is_essence(arr, S, pop):
+    """설명 창에 기질 세 줄의 노란 눈금 막대가 있는지 (무결 기질이면 줄마다 최소 1칸)"""
+    top, x0 = pop
+    for d in R_PIP_DY:
+        y = int(top + S.X(d))
+        box = arr[max(0, y - int(S.X(6))):y + int(S.X(6)), int(x0 + S.X(R_PIP_X[0])):int(x0 + S.X(R_PIP_X[1]))]
+        if box.size == 0 or yellowish(box).sum() < 25 * S.s * S.s:
+            return False
+    return True
+
+
+def popup_rect(S, pop):
+    top, x0 = pop
+    return x0 - S.X(8), top - S.X(8), x0 + S.X(R_POP_W + 8), S.H
+
+
+def find_reward_cards(arr, S):
+    """보상 카드 아래 색 띠를 찾는다. [(줄 번호, 왼쪽 x, 띠 아래 끝 y, 색, 기질 여부)] (읽는 순서)
+    기질 카드에는 가운데에 어두운 구슬이 있다. 작전 경력(EXP) 같은 다른 보상은 카드가 거의 다 밝다."""
+    y0, y1 = int(S.Y(200)), int(S.H - S.X(120))
+    m = colored(arr[y0:y1])
+    lo, hi = S.X(R_CARD_W * 0.85), S.X(R_CARD_W * 1.12)
+    hits = {}                                   # 카드 왼쪽 x(대략) -> 띠가 있는 y 목록
+    for i in range(m.shape[0]):
+        row = m[i]
+        if row.sum() < lo:
+            continue
+        for a, b in _runs(row):
+            if lo <= b - a <= hi:
+                k = int(round(a / S.X(20)))
+                hits.setdefault(k, []).append((y0 + i, a))
+    cards = []
+    for k, lst in hits.items():
+        lst.sort()
+        grp = [lst[0]]
+        for it in lst[1:] + [None]:
+            if it is not None and it[0] - grp[-1][0] <= 2:
+                grp.append(it); continue
+            if len(grp) >= 2 and grp[-1][0] - grp[0][0] <= S.X(10):   # 띠 두께는 4~6px
+                yb, xl = grp[-1][0], int(np.median([g[1] for g in grp]))
+                xl0, xl1 = int(xl + S.X(15)), int(xl + S.X(R_CARD_W - 15))
+                band = arr[max(0, int(yb - S.X(4))):yb + 1, xl0:xl1]
+                mm = colored(band)
+                if mm.mean() >= 0.5:
+                    # 카드 몸통(띠 위)은 밝은 흰색이어야 한다 (설명 창 눈금 등 오검출 방지)
+                    body = arr[int(yb - S.X(R_CARD_H - 8)):int(yb - S.X(R_CARD_H - 20)), xl0:xl1].astype(np.int16)
+                    if body.size and float(body.mean()) > 150:
+                        cards.append([xl, yb, hue_name(band[mm].mean(axis=0))[0]])
+            if it is not None:
+                grp = [it]
+    # 같은 줄끼리 묶어 읽는 순서로 정렬
+    cards.sort(key=lambda c: c[1])
+    rows, out = [], []
+    for c in cards:
+        if rows and abs(c[1] - rows[-1]) <= S.X(12):
+            c[1] = rows[-1]
+        else:
+            rows.append(c[1])
+    cards.sort(key=lambda c: (rows.index(c[1]), c[0]))
+    # 너무 가까운 중복 제거
+    for c in cards:
+        if out and out[-1][1] == c[1] and abs(out[-1][0] - c[0]) < S.X(R_PITCH_X / 2):
+            continue
+        out.append(c)
+    res = []
+    for c in out:
+        xl, yb = c[0], c[1]
+        body = arr[int(yb - S.X(130)):int(yb - S.X(20)), int(xl + S.X(15)):int(xl + S.X(R_CARD_W - 15))].astype(np.int16).mean(axis=-1)
+        orb = body.size > 0 and float((body < 90).mean()) > 0.12      # 기질 0.28~0.41, EXP 0.003 (예시 사진에서 잰 값)
+        res.append((rows.index(yb), xl, yb, c[2], orb))
+    return res
+
+
+def blank_spot(S, cards):
+    """설명 창을 닫으려고 누를 빈 곳: 카드 묶음 위쪽의 가운데"""
+    top = min(c[2] for c in cards) - S.X(R_CARD_H) if cards else S.YC(345)
+    return S.W / 2, max(S.Y(215), top - S.X(85))
+
+
+def close_popup(ctrl, S, cards):
+    """빈 곳을 눌러 설명 창을 닫는다. 닫혔으면 True"""
+    _, arr = grab()
+    if find_popup(arr, S) is None:
+        return True, arr
+    bx, by = blank_spot(S, cards)
+    for _ in range(2):
+        click(bx, by)
+        ctrl.wait(CLICK_WAIT)
+        end = time.time() + 1.5 * ctrl.slow
+        while time.time() < end:
+            _, arr = grab()
+            if find_popup(arr, S) is None:
+                return True, arr
+            ctrl.sleep(0.12 * ctrl.slow)
+    return False, arr
+
+
+def reward_sig(arr, S, c):
+    """카드 하나 주변 (선택 표시가 생기는지)"""
+    xl, yb = c[1], c[2]
+    return arr[max(0, int(yb - S.X(R_CARD_H + 10))):int(yb + S.X(8)):2, max(0, int(xl - S.X(10))):int(xl + S.X(R_CARD_W + 10)):2].astype(np.int16)
+
+
+def run_farm(ctrl):
+    """파밍 모드: 보상 획득 화면에서 노란색(무결) 기질을 하나씩 눌러 설명 창이 뜬 화면을 찍는다"""
+    img, arr = grab()
+    S = Screen(img)
+    check_ratio(S)
+    # 보상이 다 펼쳐질 때까지 기다린다
+    _, arr = ctrl.wait_stable(lambda a: a[::6, ::6].astype(np.int16), 3.0)
+    cards = find_reward_cards(arr, S)
+    if find_popup(arr, S) is not None:          # 설명 창이 이미 떠 있으면 닫고 다시 본다
+        ok, arr = close_popup(ctrl, S, cards)
+        if not ok:
+            raise RuntimeError('설명 창이 떠 있어 카드를 볼 수 없습니다. 보상 화면의 빈 곳을 눌러 창을 닫은 뒤 다시 시작하세요')
+        cards = find_reward_cards(arr, S)
+    if not cards:
+        raise RuntimeError('보상 카드를 찾지 못했습니다. 응집점 보상 획득 화면인지 확인하고 "화면 분석 테스트"를 해 보세요')
+    targets = [c for c in cards if c[3] == 'yellow' and c[4]]
+    if not targets:
+        return 0, f'노란색(무결) 기질이 없습니다 (카드 {len(cards)}장)'
+    skipped, prev_pop = 0, None
+    for n, c in enumerate(targets):
+        ctrl.check_stop()
+        _, xl, yb, _, _ = c
+        cx, cy = xl + S.X(R_CARD_W / 2), yb - S.X(R_CARD_H * 0.55)
+        if n > 0:
+            ok, arr = close_popup(ctrl, S, cards)
+            if not ok:
+                # 닫히지 않으면 다음 카드가 창에 가려지지 않았을 때만 계속한다
+                pop = find_popup(arr, S)
+                x0, y0, x1, y1 = popup_rect(S, pop)
+                if x0 <= cx <= x1 and y0 <= cy <= y1:
+                    return ctrl.count, '설명 창이 닫히지 않아 다음 기질을 누를 수 없어 멈췄습니다'
+        got = None
+        for attempt in range(2):
+            before = reward_sig(arr, S, c)
+            click(cx, cy)
+            ctrl.wait(CLICK_WAIT)
+            end = time.time() + PANEL_WAIT * ctrl.slow
+            while time.time() < end:
+                img, arr = grab()
+                pop = find_popup(arr, S)
+                if pop is not None and (pop != prev_pop or not same(reward_sig(arr, S, c), before, 0.5)):
+                    img2, arr2 = ctrl.wait_stable(lambda a: a[int(pop[0]):, int(pop[1]):int(pop[1] + S.X(R_POP_W)):3].astype(np.int16), 1.5)
+                    pop2 = find_popup(arr2, S)
+                    if pop2 is not None:
+                        img, arr, got = img2, arr2, pop2
+                        break
+                ctrl.sleep(0.12 * ctrl.slow)
+            if got is not None:
+                break
+        if got is None:
+            if ctrl.count == 0 and n == 0:     # 첫 기질부터 설명 창이 안 뜨면 클릭이 안 먹는 것
+                raise RuntimeError(NO_CLICK_MSG + ('' if is_admin() else ' (지금은 일반 권한으로 실행 중)')
+                                   + ' 컴퓨터가 느리면 창의 "느린 컴퓨터 보정"을 올려 보세요.')
+            skipped += 1                        # 노란 설명 창이 아닌 보상
+            continue
+        prev_pop = got
+        if popup_is_essence(arr, S, got):
+            ctrl.save_shot(img)
+        else:
+            skipped += 1
+    close_popup(ctrl, S, cards)
+    extra = f' · 기질이 아닌 보상 {skipped}개는 건너뜀' if skipped else ''
+    return ctrl.count, f'보상의 노란색(무결) 기질 {len(targets)}개 중 {ctrl.count}장 촬영{extra}'
+
+
+def run_test_farm(ctrl, img, arr, S):
+    dbg = img.copy(); dr = ImageDraw.Draw(dbg)
+    cards = find_reward_cards(arr, S)
+    pop = find_popup(arr, S)
+    lines = []
+    for i, (row, xl, yb, col, orb) in enumerate(cards):
+        box = [xl, yb - S.X(R_CARD_H), xl + S.X(R_CARD_W), yb]
+        dr.rectangle(box, outline=(0, 255, 0) if col == 'yellow' else (255, 0, 255) if col == 'purple' else (255, 0, 0), width=3 if orb else 1)
+        cx, cy = xl + S.X(R_CARD_W / 2), yb - S.X(R_CARD_H * 0.55)
+        if col == 'yellow' and orb:
+            dr.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(255, 0, 0))
+        lines.append(f'{row + 1}줄 {col}{"" if orb else "(기질 아님)"}')
+    bx, by = blank_spot(S, cards)
+    dr.ellipse([bx - 9, by - 9, bx + 9, by + 9], outline=(0, 255, 255), width=3)
+    if pop is not None:
+        dr.rectangle(popup_rect(S, pop), outline=(255, 255, 0), width=3)
+    head = (f'[파밍] 화면 {S.W}x{S.H} ({S.ratio_name()}) · 카드 {len(cards)}장 · 누를 노란색 기질 {sum(c[3] == "yellow" and c[4] for c in cards)}장'
+            + (' · 설명 창 열림(' + ('기질' if popup_is_essence(arr, S, pop) else '기질 아님') + ')' if pop is not None else '')
+            + f' · {"관리자" if is_admin() else "일반"} 권한')
+    return dbg, head + '\n' + ', '.join(lines)
+
+
 def run_test(ctrl):
     """지금 화면에서 찾은 줄·색·누를 위치를 그림으로 저장한다."""
     img, arr = grab()
     S = Screen(img)
+    if ctrl.mode == 'farm':
+        dbg, summary = run_test_farm(ctrl, img, arr, S)
+        return _save_test(ctrl, dbg, summary)
     rows = find_rows(arr, S)
     dbg = img.copy(); dr = ImageDraw.Draw(dbg)
-    top, bot = S.Y(G_TOP), S.Y(G_BOTTOM)
+    top, bot = S.Y(G_TOP), S.YB(G_BOTTOM)
     dr.rectangle([S.X(G_LEFT), top, S.X(G_LEFT + 8 * G_PITCH_X + G_CARD_W), bot], outline=(0, 255, 255), width=2)
     lines = []
     for r, yb in enumerate(rows):
@@ -565,14 +849,18 @@ def run_test(ctrl):
             cx, cy = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2), yb - S.Y(G_CARD_H * 0.56)
             dr.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(255, 0, 0))
         lines.append(f'{r + 1}줄(y={yb}{", 전체 보임" if full else ", 잘림"}): ' + ' '.join(names))
-    wx0, wy0 = S.X(1553), S.Y(875)
-    dr.rectangle([wx0, wy0, wx0 + S.X(312), wy0 + S.Y(85)], outline=(255, 255, 0), width=2)
+    wx0, wy0 = S.X(WPN_BOX[0]), S.YB(WPN_BOX[1])
+    dr.rectangle([wx0, wy0, wx0 + S.X(WPN_BOX[2]), wy0 + S.X(WPN_BOX[3])], outline=(255, 255, 0), width=2)
+    summary = (f'[기존] 화면 {S.W}x{S.H} ({S.ratio_name()}) · 줄 {len(rows)}개 찾음 · {"관리자" if is_admin() else "일반"} 권한\n'
+               + '\n'.join(lines[:8]))
+    return _save_test(ctrl, dbg, summary)
+
+
+def _save_test(ctrl, dbg, summary):
     d = os.path.join(ctrl.root_dir, 'test'); os.makedirs(d, exist_ok=True)
     path = os.path.join(d, 'test_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S') + '.png')
     dbg.save(path)
     ctrl.debug_path = path
-    summary = (f'화면 {S.W}x{S.H} · 줄 {len(rows)}개 찾음 · {"관리자" if is_admin() else "일반"} 권한\n'
-               + '\n'.join(lines[:7]))
     print(summary)
     return summary
 
@@ -609,7 +897,8 @@ class Handler(BaseHTTPRequestHandler):
                 delay = max(3, min(60, int(g('delay') or START_DELAY)))
             except ValueError:
                 delay = START_DELAY
-            ok, msg = c.start(delay)
+            mode = g('mode')
+            ok, msg = c.start(delay, test=g('test') == '1', mode=mode if mode in MODES else None)
             return self._json(dict(c.status(), ok=ok, msg=msg if not ok else c.status()['msg']))
         if u.path == '/stop':
             c.stop(); return self._json({'ok': True})
@@ -643,8 +932,16 @@ class App:
         self.root.title(APP_TITLE + (' (관리자)' if is_admin() else ''))
         self.root.resizable(False, False)
         f = tk.Frame(self.root, padx=14, pady=12); f.pack()
-        tk.Label(f, text='귀중품 창고 › 무기 기질 화면(목록 맨 위)을 띄운 뒤 시작하세요.\n노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춥니다. 멈추기: F8',
-                 justify='left').pack(anchor='w')
+        tk.Label(f, text='게임은 주 모니터 전체 화면(16:10 또는 16:9)으로 띄우세요. 멈추기: F8', justify='left').pack(anchor='w')
+        mrow = tk.LabelFrame(f, text='촬영 모드', padx=8, pady=4); mrow.pack(anchor='w', fill='x', pady=(8, 0))
+        self.mode_var = tk.StringVar(value=ctrl.mode)
+        tk.Radiobutton(mrow, text='기존 — 귀중품 창고 › 무기 기질 목록을 왼쪽 위부터 전부 눌러 찍기', variable=self.mode_var,
+                       value='bag', command=self.set_mode).pack(anchor='w')
+        self.all_var = tk.BooleanVar(value=ctrl.bag_all)
+        tk.Checkbutton(mrow, text='4성(보라색) 이하도 찍기 (끄면 노란색 5성만 찍고 보라색에서 멈춤)', variable=self.all_var,
+                       command=self.set_all).pack(anchor='w', padx=(22, 0))
+        tk.Radiobutton(mrow, text='파밍 — 응집점 보상 획득 화면의 노란색(무결) 기질을 하나씩 눌러 찍기', variable=self.mode_var,
+                       value='farm', command=self.set_mode).pack(anchor='w')
         row = tk.Frame(f); row.pack(anchor='w', pady=(10, 4))
         tk.Button(row, text=f'시작 ({START_DELAY}초 뒤)', width=14, command=self.start).pack(side='left')
         tk.Button(row, text='중지 (F8)', width=10, command=ctrl.stop).pack(side='left', padx=6)
@@ -672,13 +969,19 @@ class App:
     def set_slow(self, v):
         self.ctrl.set(slow=float(v)); self.ctrl.save_settings()
 
+    def set_mode(self):
+        self.ctrl.set(mode=self.mode_var.get()); self.ctrl.save_settings()
+
+    def set_all(self):
+        self.ctrl.set(bag_all=bool(self.all_var.get())); self.ctrl.save_settings()
+
     def start(self):
-        ok, msg = self.ctrl.start(START_DELAY)
+        ok, msg = self.ctrl.start(START_DELAY, mode=self.mode_var.get())
         if not ok:
             messagebox.showwarning(APP_TITLE, msg)
 
     def test(self):
-        ok, msg = self.ctrl.start(5, test=True)
+        ok, msg = self.ctrl.start(5, test=True, mode=self.mode_var.get())
         if not ok:
             messagebox.showwarning(APP_TITLE, msg)
 
@@ -699,7 +1002,8 @@ class App:
             self.n_lbl.pack()
             self.notice = n
         what = '화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다'
-        self.n_lbl.config(text=f'{max(0, int(sec + 0.99))}초 뒤에 {what}\n게임의 귀중품 창고 › 무기 기질 목록을 맨 위로 올려 두세요\n멈추기: F8')
+        mode = self.ctrl.mode
+        self.n_lbl.config(text=f'[{MODES[mode]}] {max(0, int(sec + 0.99))}초 뒤에 {what}\n{GUIDE[mode]}\n멈추기: F8')
         self.notice.update_idletasks()
         w = self.notice.winfo_width(); sw = self.notice.winfo_screenwidth()
         self.notice.geometry(f'+{(sw - w) // 2}+40')
@@ -727,6 +1031,8 @@ class App:
                     os.startfile(self.ctrl.debug_path)
                 except Exception:
                     pass
+        if self.mode_var.get() != st['mode']:      # 웹페이지에서 모드를 바꿔 시작한 경우
+            self.mode_var.set(st['mode'])
         self.prev = s
         self.root.after(150, self.poll)
 
