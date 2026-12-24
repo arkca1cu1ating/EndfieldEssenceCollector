@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
 """
 기질 자동 촬영 도우미 (Windows 전용)
-
 - EssenceCaptureHelper.exe로 묶어 쓰거나, Python으로 이 파일을 직접 실행한다.
 - 촬영 모드 두 가지
   · 기존: 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
-          한 줄을 다 찍으면 목록을 한 줄 높이만큼 끌어 올려 다음 줄을 맨 위로 올린다.
+          화면에 다 보이는 줄을 다 찍으면, 찍은 줄 2개가 화면 위쪽에 다시 남도록 목록을 한 번에 끌어 올린다.
           노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춘다.
   · 파밍: 응집점 보상 획득 화면에서 노란색(무결) 기질을 하나씩 눌러 설명 창이 뜬 화면을 찍는다.
   · 잠금: 사이트가 보낸 목록(최근 "기존" 촬영의 n번째 기질 → 잠금/해제/그대로)대로 무기 기질 목록을 같은 순서로 돌며
           오른쪽 패널 오른쪽 위의 자물쇠 상태를 읽고, 바꿔야 하면 눌러서 바꾼다.
           누르기 전에 그 칸의 패널을 촬영 때 사진과 비교해, 가방 순서가 바뀌었으면 멈춘다.
-  · 기존·잠금 모드는 화면에 다 보이는 줄을 스크롤 없이 이어서 누르고, 다 누르면 한 번에 여러 줄을 끌어 올린다.
+  · 목록 끌기: 항상 화면에 다 보이는 기질 카드 가운데를 누르고 시작한다. 천천히 출발해 천천히 멈추고,
+          끝에서 1초(보정 배수 적용) 동안 누른 채 멈춘 뒤 놓아 관성으로 더 밀리지 않게 한다.
+          끈 뒤에는 전후 화면을 비교해 실제로 움직인 거리를 재고, 잴 수 없으면 되돌려 다시 잰다.
 - 화면비 16:10(기본)과 16:9를 모두 지원한다. 게임 화면은 가로 폭 기준으로 커지므로
   좌표는 1920 폭 기준 값에 (화면 너비 / 1920)을 곱하고, 화면 아래쪽에 붙은 것은 16:9보다 더 긴 만큼 내린다.
 - 기질 스캐너 웹페이지가 http://127.0.0.1:8765 로 시작·중지하고 찍은 사진을 가져간다.
-
 필요: Python 3.9 이상, pip install pillow numpy
 멈추기: F8, 마우스를 화면 왼쪽 위 모서리로, 또는 웹페이지·이 창의 "중지"
 """
@@ -35,6 +35,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 APP_TITLE = '기질 자동 촬영 도우미'
+
 # exe로 묶였으면 exe가 있는 폴더, 아니면 이 파일이 있는 폴더를 기준으로 쓴다
 FROZEN = getattr(sys, 'frozen', False)
 BASE_DIR = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
@@ -42,7 +43,7 @@ LOG_PATH = os.path.join(BASE_DIR, 'helper_log.txt')
 
 
 def log_error(msg):
-    """창 모드 exe에서는 콘솔이 없으므로 오류를 파일에 남긴다"""
+    """창 모드 exe에서는 콘솔이 없으므로 오류·기록을 파일에 남긴다"""
     try:
         with open(LOG_PATH, 'a', encoding='utf-8') as f:
             f.write(datetime.datetime.now().strftime('[%Y-%m-%d %H:%M:%S] ') + msg + '\n')
@@ -83,6 +84,13 @@ MAX_SHOTS = 3000           # 한 번에 찍는 최대 장수
 JPEG_QUALITY = 95          # 저장 화질 (웹 OCR용, 4:4:4로 저장)
 STOP_KEY = 0x77            # F8
 
+# 목록 끌기 (스크롤)
+DRAG_HOLD = 1.0            # 끈 뒤 누른 채 멈춰 있는 시간(초, 보정 배수 적용). 짧으면 관성으로 더 밀린다
+DRAG_STEP_PX = 12          # 드래그 한 걸음의 최대 거리(1920 기준). 작을수록 천천히 끈다
+SCROLL_KEEP = 2            # 스크롤 뒤 화면 위쪽에 다시 남길 '이미 찍은 줄' 수 (겹친 줄로 실제 이동 거리를 잰다)
+SHIFT_ERR_MAX = 10.0       # 이동 거리 측정 오차(전후 화면 평균 밝기 차)가 이보다 크면 잘못 잰 것으로 본다 (맞으면 0 근처)
+SHIFT_MIN_OVERLAP = 0.08   # 전후 화면이 목록 높이의 이 비율 이상 겹쳐야 이동 거리를 잰다
+
 # 1920 폭 기준 좌표 (16:9 = 1920x1080, 16:10 = 1920x1200).
 # 위쪽에 붙은 것(목록 위치·카드 크기·상세 패널 세 줄)은 두 화면비에서 같고,
 # 아래쪽에 붙은 것(목록 아래 끝·장착 무기 칸)은 16:10에서 120만큼 아래에 있다 → Screen.YB()로 환산한다.
@@ -105,6 +113,7 @@ R_POP_W = 438.0            # 설명 창 너비 (노란 머리줄)
 R_POP_TOP = 338.0          # 16:9에서 설명 창 머리줄 위쪽 y (16:10이면 +120)
 R_PIP_DY = (541, 597, 653) # 머리줄 위쪽에서 세 줄 눈금 막대까지의 거리
 R_PIP_X = (23, 90)         # 머리줄 왼쪽 끝에서 첫 눈금이 있는 가로 범위
+
 # 잠금 모드: 오른쪽 패널의 자물쇠 버튼 (1920 기준, 위쪽에 붙음. 왼쪽의 휴지통과 헷갈리지 않게 정확한 위치)
 LOCK_BOX = (1829, 273, 25, 25)   # 자물쇠 버튼 상자 x, y, 너비, 높이
 LOCK_HIT = (1841, 285)           # 누를 곳 (상자 가운데)
@@ -177,16 +186,21 @@ def wheel(x, y, down):
     _send(MOUSE_WHEEL, data=-120 if down else 120)
 
 
-def drag(x, y, dy):
+def drag(x, y, dy, hold=1.0, step=12.0):
     """(x, y)를 누른 채 dy만큼 끌어서 목록을 움직인다. dy < 0 이면 위로 끈다(목록이 내려감).
-    이 게임의 기질 목록은 커서가 움직인 거리만큼 정확히 스크롤된다."""
-    move(x, y); time.sleep(0.06)
-    _send(MOUSE_LEFTDOWN); time.sleep(0.06)
-    steps = max(8, int(abs(dy) / 30))       # 굵게 끌되
+    이 게임의 기질 목록은 커서가 움직인 거리만큼 스크롤되지만, 빨리 끌고 바로 놓으면 관성으로 더 밀린다.
+    그래서 천천히 출발해 천천히 멈추고(끝 속도 0), 끝 자리에서 hold초 동안 누른 채 멈춘 뒤 놓는다."""
+    move(x, y); time.sleep(0.08)
+    _send(MOUSE_LEFTDOWN); time.sleep(0.12)
+    steps = max(20, int(abs(dy) / max(1.0, step)))
     for i in range(1, steps + 1):
-        move(x, y + dy * i / steps); time.sleep(0.006)
-    time.sleep(0.15)                         # 끝에서 멈춘 채 잠깐 누르고 있다가 놓아 관성을 없앤다
-    _send(MOUSE_LEFTUP)
+        t = i / steps
+        e = t * t * (3 - 2 * t)                 # 가속 → 감속
+        move(x, y + dy * e); time.sleep(0.01)
+    end = time.time() + hold
+    while time.time() < end:                    # 같은 자리 이동을 계속 보내 '멈춰 있음'을 알린다
+        move(x, y + dy); time.sleep(0.1)
+    _send(MOUSE_LEFTUP); time.sleep(0.05)
 
 
 class Screen:
@@ -255,6 +269,12 @@ def find_rows(arr, S):
     return out
 
 
+def full_rows(arr, S):
+    """카드 전체가 목록 영역 안에 보이는 줄의 띠 y"""
+    return [y for y in find_rows(arr, S)
+            if y - S.Y(G_CARD_H) >= S.Y(G_TOP) - S.Y(6) and y <= S.YB(G_BOTTOM) + S.Y(6)]
+
+
 def card_color(arr, S, col, yb):
     """col번째 카드의 아래 띠 색. ('yellow' | 'purple' | 'orange' | 'blue' | 'none' | 'other', 평균 RGB)"""
     xl = G_LEFT + col * G_PITCH_X
@@ -287,7 +307,8 @@ def hue_name(rgb):
 
 
 def est_shift(prev, cur, prev_rows, cur_rows, S, expect=None):
-    """스크롤 전후 화면을 비교해 목록이 위로 움직인 픽셀 수를 구한다 (아래로 움직였으면 음수)."""
+    """스크롤 전후 화면을 비교해 목록이 위로 움직인 픽셀 수를 구한다 (아래로 움직였으면 음수).
+    (거리, 오차) 반환. 오차는 겹친 부분의 평균 밝기 차이로, 제대로 맞으면 0 근처다."""
     x0 = int(S.X(G_LEFT)); x1 = int(S.X(G_LEFT + (G_COLS - 1) * G_PITCH_X + G_CARD_W))
     y0 = int(S.Y(G_TOP)); y1 = int(S.YB(G_BOTTOM))
     P = prev[y0:y1, x0:x1:4].astype(np.int16)
@@ -296,7 +317,7 @@ def est_shift(prev, cur, prev_rows, cur_rows, S, expect=None):
 
     def err(d):
         k = int(round(d))
-        if abs(k) > n * 0.85:         # 겹치는 부분이 너무 작으면 우연히 맞아 보일 수 있다 (한 줄 이상은 겹치게 끈다)
+        if abs(k) > n * (1 - SHIFT_MIN_OVERLAP):   # 겹치는 부분이 너무 작으면 우연히 맞아 보일 수 있다
             return None
         A, B = (P[k:], C[:n - k]) if k >= 0 else (P[:n + k], C[-k:])
         return float(np.abs(A[::2] - B[::2]).mean())
@@ -305,10 +326,10 @@ def est_shift(prev, cur, prev_rows, cur_rows, S, expect=None):
         sc = [(e, dd) for dd in range(d - 3, d + 4) for e in [err(dd)] if e is not None]
         return min(sc) if sc else None
 
-    cands = {0} | {a - b for a in prev_rows for b in cur_rows}
+    cands = {0} | {int(round(a - b)) for a in prev_rows for b in cur_rows}
     if expect is not None:            # 끈 거리 근처만 본다 (계산량 줄이기)
-        # 목록 끝에서는 덜 움직이므로 0 ~ 끈 거리(+여유) 사이를 모두 본다
-        cands = {d for d in cands if -S.Y(G_PITCH_Y) <= d <= expect + S.Y(G_PITCH_Y * 1.2)} | {0, int(round(expect))}
+        # 목록 끝에서는 덜 움직이고, 관성으로는 더 밀릴 수 있으므로 넉넉히 본다
+        cands = {d for d in cands if -S.Y(G_PITCH_Y * 1.2) <= d <= expect + S.Y(G_PITCH_Y * 1.8)} | {0, int(round(expect))}
     scored = [r for d in cands for r in [best_near(d)] if r is not None]
     if not scored:
         return 0, 999.0
@@ -506,42 +527,82 @@ class Ctrl:
         return session, out
 
 
-def drag_list(S, dist):
-    """목록을 dist(실제 픽셀)만큼 위로 올린다. 목록 아래쪽을 잡고 위로 끈다."""
-    mx = S.X(G_LEFT + 4.5 * G_PITCH_X)
-    y0 = S.YB(G_BOTTOM - 25)
-    drag(mx, y0, -dist)
+def drag_list(ctrl, S, arr, dist):
+    """목록을 dist(실제 픽셀)만큼 끈다. dist > 0 이면 위로(뒤쪽 기질이 올라옴), < 0 이면 아래로.
+    누르는 곳은 항상 화면에 다 보이는 기질 카드의 가운데이고, 놓는 곳도 목록 영역 안이 되게 한다.
+    한 번에 다 못 끌면 나눠서 끈다. 마지막 화면을 돌려준다."""
+    top, bot = S.Y(G_TOP) + S.Y(20), S.YB(G_BOTTOM) - S.Y(20)
+    left = dist
+    for _ in range(4):
+        ctrl.check_stop()
+        if abs(left) < S.Y(2):
+            break
+        rows = full_rows(arr, S)
+        if not rows:
+            raise RuntimeError('목록을 끌 때 잡을 기질 카드를 찾지 못했습니다')
+        yb = rows[-1] if left > 0 else rows[0]          # 위로 끌면 맨 아래 줄, 아래로 끌면 맨 위 줄을 잡는다
+        col = 4 if card_color(arr, S, 4, yb)[0] != 'none' else 0
+        sx = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2)
+        sy = yb - S.Y(G_CARD_H * 0.5)                    # 카드 가운데
+        d = min(left, sy - top) if left > 0 else max(left, sy - bot)
+        if abs(d) < S.Y(2):
+            break
+        drag(sx, sy, -d, hold=DRAG_HOLD * ctrl.slow, step=S.X(DRAG_STEP_PX))
+        left -= d
+        if abs(left) >= S.Y(2):                          # 나눠 끄는 경우: 화면이 멈춘 뒤 다시 잡는다
+            ctrl.wait(SCROLL_WAIT)
+            _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 1.5)
+    return arr
 
 
-def next_row(ctrl, S, arr, yb, top_yb):
-    """다음 줄을 top_yb 자리로 끌어 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환
-    끈 거리만큼 목록이 움직이므로 보통 한 번에 맞는다. 실제로 움직인 거리는 화면 비교로 확인한다."""
+def measure_shift(ctrl, S, prev, prev_rows, expect):
+    """끈 뒤 화면이 멈추면 실제로 움직인 거리를 잰다. (화면, 줄, 거리, 오차) 반환.
+    컴퓨터가 느리면 화면이 늦게 따라오므로, 끈 거리만큼 움직일 때까지 잠깐 더 기다린다."""
+    ctrl.wait(SCROLL_WAIT)
+    end = time.time() + 3.0 * ctrl.slow
+    while True:
+        _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 1.5)
+        rows = find_rows(arr, S)
+        d, e = est_shift(prev, arr, prev_rows, rows, S, expect=expect)
+        if (abs(d - expect) < S.Y(4) and e <= SHIFT_ERR_MAX) or time.time() >= end:
+            return arr, rows, d, e
+        ctrl.sleep(0.2 * ctrl.slow)
+
+
+def next_row(ctrl, S, arr, yb, target_yb):
+    """다음 줄(yb 바로 아래 줄)을 target_yb 자리로 끌어 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환.
+    실제로 움직인 거리는 전후 화면 비교로 잰다. 잴 수 없을 만큼 밀렸으면 되돌려 다시 재고,
+    그래도 안 되면 줄을 건너뛰지 않도록 멈춘다."""
     top, bot, tol = S.Y(G_TOP), S.YB(G_BOTTOM), S.Y(6)
+    pitch = S.Y(G_PITCH_Y)
     rows = find_rows(arr, S)
-    ny = yb + S.Y(G_PITCH_Y)
+    ny = yb + pitch
     ny = snap(ny, rows, S) or ny
     for _ in range(4):
         ctrl.check_stop()
-        dist = ny - top_yb                   # 다음 줄을 목표 자리로 올리는 거리
+        dist = ny - target_yb                   # 다음 줄을 목표 자리로 올리는 거리
         if abs(dist) < S.Y(4):
             break
         prev, prev_rows = arr, rows
-        drag_list(S, dist)
-        ctrl.wait(SCROLL_WAIT)
-        # 끈 만큼 움직일 때까지 기다린다. 컴퓨터가 느리면 화면이 늦게 따라온다.
-        # 시간이 다 지나도 덜 움직였으면 목록 끝으로 본다.
-        end = time.time() + 3.0 * ctrl.slow
-        while True:
-            _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 1.5)
-            rows = find_rows(arr, S)
-            d, _ = est_shift(prev, arr, prev_rows, rows, S, expect=dist)
-            if abs(d - dist) < S.Y(4) or time.time() >= end:
-                break
-            ctrl.sleep(0.2 * ctrl.slow)
+        arr = drag_list(ctrl, S, arr, dist)
+        arr, rows, d, e = measure_shift(ctrl, S, prev, prev_rows, dist)
+        if e > SHIFT_ERR_MAX:
+            # 너무 밀려 겹친 부분으로 거리를 못 잼 → 한 줄 반 내려 겹침을 늘린 뒤 같은 기준 화면과 다시 잰다
+            back = pitch * 1.5
+            arr = drag_list(ctrl, S, arr, -back)
+            arr, rows, d, e = measure_shift(ctrl, S, prev, prev_rows, dist - back)
+            log_error(f'스크롤 되돌림: 끈 거리 {dist:.0f}px · 되돌린 뒤 실제 {d}px · 오차 {e:.1f}')
+            if e > SHIFT_ERR_MAX:
+                return None, arr, (f'스크롤 뒤 위치를 확인하지 못해 멈췄습니다 (오차 {e:.1f}). '
+                                   '여기까지 찍은 사진은 순서대로 정상입니다')
+        else:
+            log_error(f'스크롤: 끈 거리 {dist:.0f}px · 실제 {d}px · 오차 {e:.1f}')
         ny -= d
         ny = snap(ny, rows, S) or ny
-        if abs(d) < 2 or abs(d - dist) < S.Y(4):
-            break                            # 다 올렸거나, 목록 끝이라 더 안 올라감
+        if abs(d) < 2 or abs(ny - target_yb) < S.Y(4):
+            break                               # 다 올렸거나, 목록 끝이라 더 안 올라감
+        if ny - S.Y(G_CARD_H) >= top - tol and ny <= bot + tol:
+            break                               # 조금 더(덜) 밀렸어도 다음 줄이 다 보이면 그대로 이어서 찍는다
     s2 = snap(ny, find_rows(arr, S), S)
     if s2 is None:
         return None, arr, '다음 줄이 없어 목록 끝까지 찍었습니다'
@@ -558,16 +619,17 @@ def check_ratio(S):
 def walk_bag(ctrl, on_card, limit=0):
     """귀중품 창고 › 무기 기질 목록을 왼쪽 위부터 차례로 누르고, 패널이 뜨면 on_card(k, img, arr, S)를 부른다.
     on_card가 글을 돌려주면 그 이유로 멈춘다. 화면에 다 보이는 줄은 스크롤 없이 이어서 누르고,
-    다 보이는 줄을 모두 누르면 마지막 줄이 첫 줄 자리로 오도록 한 번에 끌어 올린다. (찍은 순서 = 목록 순서)"""
+    다 보이는 줄을 모두 누르면 찍은 줄 SCROLL_KEEP개가 위쪽에 남도록 한 번에 끌어 올린다. (찍은 순서 = 목록 순서)"""
     img, arr = grab()
     S = Screen(img)
     check_ratio(S)
-    rows = [y for y in find_rows(arr, S) if y - S.Y(G_CARD_H) >= S.Y(G_TOP) - S.Y(6) and y <= S.YB(G_BOTTOM) + S.Y(6)]
+    rows = full_rows(arr, S)
     if not rows:
         raise RuntimeError('기질 줄을 찾지 못했습니다. 귀중품 창고 › 무기 기질 화면인지 확인하고 "화면 분석 테스트"를 해 보세요')
     yb, row_no, k = rows[0], 0, 0
-    # 둘째 줄 자리: 다 누른 마지막 줄을 첫 줄 자리로 올리면 그다음 줄이 여기 온다
-    second_yb = rows[1] if len(rows) > 1 else rows[0] + S.Y(G_PITCH_Y)
+    # 스크롤 뒤 다음 줄이 올 자리: 찍은 줄 SCROLL_KEEP개 아래 (화면에 보이는 줄 수보다 많을 수는 없다)
+    keep = max(1, min(SCROLL_KEEP, len(rows) - 2)) if len(rows) >= 3 else 1
+    target_yb = rows[keep] if len(rows) > keep else rows[0] + S.Y(G_PITCH_Y) * keep
     last = panel_sig(arr, S)
     no_effect = 0                          # 눌러도 화면이 그대로인 횟수 (연속)
     while True:
@@ -630,7 +692,7 @@ def walk_bag(ctrl, on_card, limit=0):
         if cand is not None and cand > yb and cand <= S.YB(G_BOTTOM) + S.Y(6):
             yb = cand
             continue
-        ny, arr, why = next_row(ctrl, S, arr, yb, second_yb)
+        ny, arr, why = next_row(ctrl, S, arr, yb, target_yb)
         if ny is None:
             return why
         yb = ny
@@ -979,6 +1041,12 @@ def run_test(ctrl):
             cx, cy = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2), yb - S.Y(G_CARD_H * 0.56)
             dr.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(255, 0, 0))
         lines.append(f'{r + 1}줄(y={yb}{", 전체 보임" if full else ", 잘림"}): ' + ' '.join(names))
+    # 목록을 끌 때 잡는 곳 (맨 아래에 다 보이는 줄의 카드 가운데): 하늘색 동그라미
+    fr = full_rows(arr, S)
+    if fr:
+        col = 4 if card_color(arr, S, 4, fr[-1])[0] != 'none' else 0
+        gx, gy = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2), fr[-1] - S.Y(G_CARD_H * 0.5)
+        dr.ellipse([gx - 12, gy - 12, gx + 12, gy + 12], outline=(0, 200, 255), width=4)
     lx, ly, lw, lh = LOCK_BOX
     dr.rectangle([S.X(lx), S.Y(ly), S.X(lx + lw), S.Y(ly + lh)], outline=(0, 160, 255), width=2)
     lines.append(f'오른쪽 패널 자물쇠: {({"locked": "잠김", "unlocked": "풀림"}).get(lock_state(arr, S), "못 찾음")} (파란 상자)')
