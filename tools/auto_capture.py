@@ -6,8 +6,12 @@
 - 촬영 모드 두 가지
   · 기존: 귀중품 창고 > 무기 기질 화면에서 왼쪽 위 기질부터 차례로 눌러 전체 화면을 찍는다.
           한 줄을 다 찍으면 목록을 한 줄 높이만큼 끌어 올려 다음 줄을 맨 위로 올린다.
-          노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춘다. ("4성 이하도 찍기"를 켜면 끝까지 찍는다)
+          노란색(5성) 기질만 찍고 보라색(4성)이 나오면 멈춘다.
   · 파밍: 응집점 보상 획득 화면에서 노란색(무결) 기질을 하나씩 눌러 설명 창이 뜬 화면을 찍는다.
+  · 잠금: 사이트가 보낸 목록(최근 "기존" 촬영의 n번째 기질 → 잠금/해제/그대로)대로 무기 기질 목록을 같은 순서로 돌며
+          오른쪽 패널 오른쪽 위의 자물쇠 상태를 읽고, 바꿔야 하면 눌러서 바꾼다.
+          누르기 전에 그 칸의 패널을 촬영 때 사진과 비교해, 가방 순서가 바뀌었으면 멈춘다.
+  · 기존·잠금 모드는 화면에 다 보이는 줄을 스크롤 없이 이어서 누르고, 다 누르면 한 번에 여러 줄을 끌어 올린다.
 - 화면비 16:10(기본)과 16:9를 모두 지원한다. 게임 화면은 가로 폭 기준으로 커지므로
   좌표는 1920 폭 기준 값에 (화면 너비 / 1920)을 곱하고, 화면 아래쪽에 붙은 것은 16:9보다 더 긴 만큼 내린다.
 - 기질 스캐너 웹페이지가 http://127.0.0.1:8765 로 시작·중지하고 찍은 사진을 가져간다.
@@ -74,7 +78,7 @@ CLICK_WAIT = 0.35          # 기질을 누른 뒤 기다리는 시간(초)
 PANEL_WAIT = 3.0           # 오른쪽 패널이 다 뜰 때까지 기다리는 최대 시간(초)
 # 아래 시간들은 모두 창의 "느린 컴퓨터 보정" 배수(1~5배)를 곱해서 쓴다
 SETTINGS_PATH = os.path.join(BASE_DIR, 'helper_settings.json')
-SCROLL_WAIT = 0.5          # 목록을 끈 뒤 화면이 멈출 때까지 기다리는 시간(초)
+SCROLL_WAIT = 0.2          # 목록을 끈 뒤 화면이 멈출 때까지 기다리는 시간(초)
 MAX_SHOTS = 3000           # 한 번에 찍는 최대 장수
 JPEG_QUALITY = 95          # 저장 화질 (웹 OCR용, 4:4:4로 저장)
 STOP_KEY = 0x77            # F8
@@ -101,7 +105,11 @@ R_POP_W = 438.0            # 설명 창 너비 (노란 머리줄)
 R_POP_TOP = 338.0          # 16:9에서 설명 창 머리줄 위쪽 y (16:10이면 +120)
 R_PIP_DY = (541, 597, 653) # 머리줄 위쪽에서 세 줄 눈금 막대까지의 거리
 R_PIP_X = (23, 90)         # 머리줄 왼쪽 끝에서 첫 눈금이 있는 가로 범위
-BAG_ALL = False            # 기존 모드에서 4성 이하도 찍을지 (창에서 바꿈)
+# 잠금 모드: 오른쪽 패널의 자물쇠 버튼 (1920 기준, 위쪽에 붙음. 왼쪽의 휴지통과 헷갈리지 않게 정확한 위치)
+LOCK_BOX = (1829, 273, 25, 25)   # 자물쇠 버튼 상자 x, y, 너비, 높이
+LOCK_HIT = (1841, 285)           # 누를 곳 (상자 가운데)
+SKILL_BOX = (1480, 350, 410, 180)  # 같은 기질인지 비교할 패널 영역 (세 줄 이름·눈금·수치)
+SAME_MAX = 3.0             # 비교 값(크게 다른 픽셀 비율 ‰)이 이 값보다 작으면 같은 기질. 실측: 같음 0, 다름 7 이상
 
 user32 = ctypes.windll.user32
 MOUSE_MOVE, MOUSE_LEFTDOWN, MOUSE_LEFTUP, MOUSE_WHEEL = 0x0001, 0x0002, 0x0004, 0x0800
@@ -172,12 +180,12 @@ def wheel(x, y, down):
 def drag(x, y, dy):
     """(x, y)를 누른 채 dy만큼 끌어서 목록을 움직인다. dy < 0 이면 위로 끈다(목록이 내려감).
     이 게임의 기질 목록은 커서가 움직인 거리만큼 정확히 스크롤된다."""
-    move(x, y); time.sleep(0.08)
-    _send(MOUSE_LEFTDOWN); time.sleep(0.08)
-    steps = max(10, int(abs(dy) / 8))       # 천천히 끌어서 관성이 생기지 않게
+    move(x, y); time.sleep(0.06)
+    _send(MOUSE_LEFTDOWN); time.sleep(0.06)
+    steps = max(8, int(abs(dy) / 30))       # 굵게 끌되
     for i in range(1, steps + 1):
-        move(x, y + dy * i / steps); time.sleep(0.015)
-    time.sleep(0.3)                          # 멈춘 상태로 잠깐 누르고 있다가 놓는다
+        move(x, y + dy * i / steps); time.sleep(0.006)
+    time.sleep(0.15)                         # 끝에서 멈춘 채 잠깐 누르고 있다가 놓아 관성을 없앤다
     _send(MOUSE_LEFTUP)
 
 
@@ -278,17 +286,17 @@ def hue_name(rgb):
     return name, (int(r), int(g), int(b))
 
 
-def est_shift(prev, cur, prev_rows, cur_rows, S):
+def est_shift(prev, cur, prev_rows, cur_rows, S, expect=None):
     """스크롤 전후 화면을 비교해 목록이 위로 움직인 픽셀 수를 구한다 (아래로 움직였으면 음수)."""
     x0 = int(S.X(G_LEFT)); x1 = int(S.X(G_LEFT + (G_COLS - 1) * G_PITCH_X + G_CARD_W))
     y0 = int(S.Y(G_TOP)); y1 = int(S.YB(G_BOTTOM))
-    P = prev[y0:y1, x0:x1:2].astype(np.int16)
-    C = cur[y0:y1, x0:x1:2].astype(np.int16)
+    P = prev[y0:y1, x0:x1:4].astype(np.int16)
+    C = cur[y0:y1, x0:x1:4].astype(np.int16)
     n = P.shape[0]
 
     def err(d):
         k = int(round(d))
-        if abs(k) > n * 0.6:          # 겹치는 부분이 너무 작으면 우연히 맞아 보일 수 있다
+        if abs(k) > n * 0.85:         # 겹치는 부분이 너무 작으면 우연히 맞아 보일 수 있다 (한 줄 이상은 겹치게 끈다)
             return None
         A, B = (P[k:], C[:n - k]) if k >= 0 else (P[:n + k], C[-k:])
         return float(np.abs(A[::2] - B[::2]).mean())
@@ -298,6 +306,9 @@ def est_shift(prev, cur, prev_rows, cur_rows, S):
         return min(sc) if sc else None
 
     cands = {0} | {a - b for a in prev_rows for b in cur_rows}
+    if expect is not None:            # 끈 거리 근처만 본다 (계산량 줄이기)
+        # 목록 끝에서는 덜 움직이므로 0 ~ 끈 거리(+여유) 사이를 모두 본다
+        cands = {d for d in cands if -S.Y(G_PITCH_Y) <= d <= expect + S.Y(G_PITCH_Y * 1.2)} | {0, int(round(expect))}
     scored = [r for d in cands for r in [best_near(d)] if r is not None]
     if not scored:
         return 0, 999.0
@@ -338,9 +349,11 @@ def snap(y, rows, S):
 
 
 # ================= 촬영 =================
-MODES = {'bag': '기존', 'farm': '파밍'}
+MODES = {'bag': '기존', 'farm': '파밍'}                  # 창에서 고르는 촬영 모드
+JOBS = dict(MODES, lock='잠금')                           # 실제로 돌리는 작업 (잠금은 사이트에서만 시작)
 GUIDE = {'bag': '게임의 귀중품 창고 › 무기 기질 목록을 맨 위로 올려 두세요',
-         'farm': '게임의 응집점 보상 획득 화면을 띄워 두세요 (설명 창은 닫힌 상태)'}
+         'farm': '게임의 응집점 보상 획득 화면을 띄워 두세요 (설명 창은 닫힌 상태)',
+         'lock': '게임의 귀중품 창고 › 무기 기질 목록을 맨 위로 올려 두세요 (촬영 때와 같은 정렬)'}
 
 
 class Ctrl:
@@ -356,20 +369,20 @@ class Ctrl:
         self.debug_path = ''
         self.slow = 1.0                      # 느린 컴퓨터 보정 배수
         self.mode = 'bag'                    # 'bag' = 기존(가방 전체), 'farm' = 파밍(보상 화면)
-        self.bag_all = BAG_ALL               # 기존 모드에서 4성 이하도 찍기
+        self.job = 'bag'                     # 지금(마지막) 돌린 작업: bag · farm · lock
+        self.plan = None                     # 잠금 모드 목록
         try:
             with open(SETTINGS_PATH, encoding='utf-8') as f:
                 st = json.load(f)
             self.slow = max(1.0, min(5.0, float(st.get('slow', 1.0))))
             self.mode = st.get('mode') if st.get('mode') in MODES else 'bag'
-            self.bag_all = bool(st.get('bag_all', BAG_ALL))
         except Exception:
             pass
 
     def save_settings(self):
         try:
             with open(SETTINGS_PATH, 'w', encoding='utf-8') as f:
-                json.dump({'slow': self.slow, 'mode': self.mode, 'bag_all': self.bag_all}, f)
+                json.dump({'slow': self.slow, 'mode': self.mode}, f)
         except Exception:
             pass
 
@@ -381,7 +394,7 @@ class Ctrl:
         with self.lock:
             return {'state': self.state, 'msg': self.msg, 'count': self.count, 'session': self.session,
                     'remain': round(self.remain, 1), 'folder': self.session_dir() if self.session else self.root_dir,
-                    'test': self.test, 'slow': self.slow, 'mode': self.mode, 'bag_all': self.bag_all}
+                    'test': self.test, 'slow': self.slow, 'mode': self.mode, 'job': self.job, 'lock': 1}
 
     def set(self, **kw):
         with self.lock:
@@ -391,18 +404,25 @@ class Ctrl:
     def session_dir(self):
         return os.path.join(self.root_dir, self.session)
 
-    def start(self, delay=START_DELAY, test=False, mode=None):
+    def start(self, delay=START_DELAY, test=False, mode=None, plan=None):
         with self.lock:
             if self.thread and self.thread.is_alive():
                 return False, '이미 실행 중입니다'
-            if mode in MODES and mode != self.mode:
-                self.mode = mode
-                threading.Thread(target=self.save_settings, daemon=True).start()
+            if mode == 'lock':
+                if not plan:
+                    return False, '잠금 정리는 사이트의 "잠금 정리" 버튼으로 시작합니다'
+                self.job, self.plan = 'lock', plan
+            else:
+                if mode in MODES and mode != self.mode:
+                    self.mode = mode
+                    threading.Thread(target=self.save_settings, daemon=True).start()
+                self.job, self.plan = self.mode, None
             self.stop_evt.clear()
             user32.GetAsyncKeyState(STOP_KEY)   # 이전에 누른 F8 기록 지우기
             self.session = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
             self.count, self.state, self.remain, self.test = 0, 'countdown', float(delay), test
-            self.msg = f'[{MODES[self.mode]}] {delay}초 뒤에 ' + ('화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다')
+            what = '화면을 분석합니다' if test else ('잠금 상태를 정리합니다' if self.job == 'lock' else '스크린샷을 반복해서 찍습니다')
+            self.msg = f'[{JOBS[self.job]}] {delay}초 뒤에 {what}'
             self.thread = threading.Thread(target=self._run, args=(delay, test), daemon=True)
             self.thread.start()
         return True, 'ok'
@@ -447,11 +467,15 @@ class Ctrl:
             if test:
                 msg = run_test(self)
             else:
-                n, why = (run_farm if self.mode == 'farm' else run_capture)(self)
-                msg = f'[{MODES[self.mode]}] {n}장 촬영 · {why}'
+                if self.job == 'lock':
+                    n, why = run_lock(self)
+                    msg = f'[잠금] {n}개 바꿈 · {why}'
+                else:
+                    n, why = (run_farm if self.job == 'farm' else run_capture)(self)
+                    msg = f'[{JOBS[self.job]}] {n}장 촬영 · {why}'
             self.set(state='done', msg=msg)
         except Stopped:
-            self.set(state='stopped', msg=f'중지했습니다 · {self.count}장 촬영')
+            self.set(state='stopped', msg='중지했습니다' + ('' if self.job == 'lock' else f' · {self.count}장 촬영'))
         except Exception as e:
             traceback.print_exc()
             log_error(traceback.format_exc())
@@ -490,7 +514,7 @@ def drag_list(S, dist):
 
 
 def next_row(ctrl, S, arr, yb, top_yb):
-    """다음 줄을 첫 줄 자리(top_yb)로 끌어 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환
+    """다음 줄을 top_yb 자리로 끌어 올린다. (다음 줄 띠의 y, 화면, 끝난 이유) 반환
     끈 거리만큼 목록이 움직이므로 보통 한 번에 맞는다. 실제로 움직인 거리는 화면 비교로 확인한다."""
     top, bot, tol = S.Y(G_TOP), S.YB(G_BOTTOM), S.Y(6)
     rows = find_rows(arr, S)
@@ -498,7 +522,7 @@ def next_row(ctrl, S, arr, yb, top_yb):
     ny = snap(ny, rows, S) or ny
     for _ in range(4):
         ctrl.check_stop()
-        dist = ny - top_yb                   # 다음 줄을 첫 줄 자리로 올리는 거리
+        dist = ny - top_yb                   # 다음 줄을 목표 자리로 올리는 거리
         if abs(dist) < S.Y(4):
             break
         prev, prev_rows = arr, rows
@@ -510,7 +534,7 @@ def next_row(ctrl, S, arr, yb, top_yb):
         while True:
             _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 1.5)
             rows = find_rows(arr, S)
-            d, _ = est_shift(prev, arr, prev_rows, rows, S)
+            d, _ = est_shift(prev, arr, prev_rows, rows, S, expect=dist)
             if abs(d - dist) < S.Y(4) or time.time() >= end:
                 break
             ctrl.sleep(0.2 * ctrl.slow)
@@ -531,35 +555,37 @@ def check_ratio(S):
         raise RuntimeError(f'화면 비율이 16:10·16:9가 아닙니다 ({S.W}x{S.H}). 게임을 주 모니터 전체 화면으로 띄우세요')
 
 
-def run_capture(ctrl):
-    """기존 모드: 귀중품 창고 › 무기 기질 목록을 차례로 찍는다"""
+def walk_bag(ctrl, on_card, limit=0):
+    """귀중품 창고 › 무기 기질 목록을 왼쪽 위부터 차례로 누르고, 패널이 뜨면 on_card(k, img, arr, S)를 부른다.
+    on_card가 글을 돌려주면 그 이유로 멈춘다. 화면에 다 보이는 줄은 스크롤 없이 이어서 누르고,
+    다 보이는 줄을 모두 누르면 마지막 줄이 첫 줄 자리로 오도록 한 번에 끌어 올린다. (찍은 순서 = 목록 순서)"""
     img, arr = grab()
     S = Screen(img)
     check_ratio(S)
     rows = [y for y in find_rows(arr, S) if y - S.Y(G_CARD_H) >= S.Y(G_TOP) - S.Y(6) and y <= S.YB(G_BOTTOM) + S.Y(6)]
     if not rows:
         raise RuntimeError('기질 줄을 찾지 못했습니다. 귀중품 창고 › 무기 기질 화면인지 확인하고 "화면 분석 테스트"를 해 보세요')
-    yb, row_no = rows[0], 0
-    top_yb = yb                            # 첫 줄 자리: 다음 줄을 항상 여기로 끌어 올린다
+    yb, row_no, k = rows[0], 0, 0
+    # 둘째 줄 자리: 다 누른 마지막 줄을 첫 줄 자리로 올리면 그다음 줄이 여기 온다
+    second_yb = rows[1] if len(rows) > 1 else rows[0] + S.Y(G_PITCH_Y)
     last = panel_sig(arr, S)
     no_effect = 0                          # 눌러도 화면이 그대로인 횟수 (연속)
     while True:
         row_no += 1
         for col in range(G_COLS):
             ctrl.check_stop()
-            want = (lambda c: c != 'none') if ctrl.bag_all else (lambda c: c == 'yellow')
             color, _ = card_color(arr, S, col, yb)
-            if not want(color):
+            if color != 'yellow':
                 # 로딩 중이라 잘못 본 것일 수 있으니 기다렸다가 한 번 더 본다
                 ctrl.wait(1.0)
                 _, arr = ctrl.wait_stable(lambda a: grid_sig(a, S), 3.0)
                 color, _ = card_color(arr, S, col, yb)
-            if not want(color):
+            if color != 'yellow':
                 if color == 'purple':
-                    return ctrl.count, '보라색(4성) 기질이 나와 멈췄습니다'
+                    return '보라색(4성) 기질이 나와 멈췄습니다'
                 if color == 'none':
-                    return ctrl.count, '목록 끝까지 찍었습니다'
-                return ctrl.count, f'{row_no}번째 줄 {col + 1}번째 칸이 노란색이 아니라서({color}) 멈췄습니다'
+                    return '목록 끝까지 처리했습니다'
+                return f'{row_no}번째 줄 {col + 1}번째 칸이 노란색이 아니라서({color}) 멈췄습니다'
             cx = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2)
             cy = yb - S.Y(G_CARD_H * 0.56)
             changed = False
@@ -591,14 +617,118 @@ def run_capture(ctrl):
             if no_effect >= 2:   # 두 칸 연속으로 반응이 없으면 멈춘다
                 raise RuntimeError(NO_CLICK_MSG + ('' if is_admin() else ' (지금은 일반 권한으로 실행 중)')
                                    + ' 컴퓨터가 느리면 창의 "느린 컴퓨터 보정"을 올려 보세요.')
+            k += 1
+            why = on_card(k, img, arr, S)
+            if why:
+                return why
+            img, arr = grab() if ctrl.job == 'lock' else (img, arr)   # 자물쇠를 눌렀으면 화면이 바뀜
             last = panel_sig(arr, S)
-            ctrl.save_shot(img)
-            if ctrl.count >= MAX_SHOTS:
-                return ctrl.count, f'최대 {MAX_SHOTS}장에 도달했습니다'
-        ny, arr, why = next_row(ctrl, S, arr, yb, top_yb)
+            if limit and k >= limit:
+                return f'{k}칸까지 처리했습니다'
+        # 다음 줄이 화면에 다 보이면 스크롤하지 않고 바로 누른다
+        cand = snap(yb + S.Y(G_PITCH_Y), find_rows(arr, S), S)
+        if cand is not None and cand > yb and cand <= S.YB(G_BOTTOM) + S.Y(6):
+            yb = cand
+            continue
+        ny, arr, why = next_row(ctrl, S, arr, yb, second_yb)
         if ny is None:
-            return ctrl.count, why
+            return why
         yb = ny
+
+
+def run_capture(ctrl):
+    """기존 모드: 귀중품 창고 › 무기 기질 목록을 차례로 찍는다"""
+    def shot(k, img, arr, S):
+        ctrl.save_shot(img)
+        if ctrl.count >= MAX_SHOTS:
+            return f'최대 {MAX_SHOTS}장에 도달했습니다'
+        return ''
+    why = walk_bag(ctrl, shot)
+    return ctrl.count, why
+
+
+# ================= 잠금 모드 =================
+def lock_state(arr, S):
+    """오른쪽 패널의 자물쇠 버튼 상태. 'locked'(어두운 상자에 흰 자물쇠) | 'unlocked'(밝은 흰 상자에 열린 자물쇠) | None"""
+    x, y, w, h = LOCK_BOX
+    box = arr[int(S.Y(y)):int(S.Y(y + h)), int(S.X(x)):int(S.X(x + w))].astype(np.int16).mean(axis=-1)
+    inner = arr[int(S.Y(y + 6)):int(S.Y(y + 19)), int(S.X(x + 7)):int(S.X(x + 17))].astype(np.int16).mean(axis=-1)
+    if box.size == 0 or inner.size == 0:
+        return None
+    fb, fi = float((box > 170).mean()), float((inner > 170).mean())
+    if fb > 0.6:
+        return 'unlocked'          # 실측 0.85
+    if 0.06 < fb < 0.35 and fi > 0.4:
+        return 'locked'            # 실측 상자 0.16, 가운데 0.75
+    return None
+
+
+def skill_region(arr, S):
+    """기질 비교용 패널 영역을 1920 기준 크기로 줄인 흑백 배열"""
+    from PIL import Image
+    x, y, w, h = SKILL_BOX
+    sub = arr[int(S.Y(y)):int(S.Y(y + h)), int(S.X(x)):int(S.X(x + w))]
+    im = Image.fromarray(np.ascontiguousarray(sub)).convert('L').resize((w, h), Image.BILINEAR)
+    return np.asarray(im).astype(np.int16)
+
+
+def region_diff(a, b):
+    """크게(60 넘게) 다른 픽셀의 비율 (‰). 같은 기질이면 0 근처, 다른 기질이면 7 이상"""
+    if a.shape != b.shape:
+        return 999.0
+    return float((np.abs(a - b) > 60).mean() * 1000)
+
+
+def run_lock(ctrl):
+    """잠금 모드: plan = {'session': 촬영 폴더, 'd': n번째 칸마다 '1' 잠금 · '0' 해제 · '-' 그대로}"""
+    from PIL import Image
+    plan = ctrl.plan or {}
+    sess, d = plan.get('session', ''), plan.get('d', '')
+    sdir = os.path.join(ctrl.root_dir, sess)
+    if not re.fullmatch(r'\d{8}_\d{6}', sess or '') or not os.path.isdir(sdir):
+        raise RuntimeError(f'촬영 폴더 {sess}를 찾지 못했습니다. 이 도우미로 "기존" 촬영을 한 뒤, 같은 저장 폴더에서 잠금 정리를 하세요')
+    st = {'lock': 0, 'unlock': 0, 'keep': 0, 'skip': 0}
+
+    def msg():
+        return f'잠금 {st["lock"]} · 해제 {st["unlock"]} · 이미 맞음 {st["keep"]} · 건너뜀 {st["skip"]}'
+
+    def on_card(k, img, arr, S):
+        if k > len(d):
+            return '잠금 목록 끝까지 처리했습니다'
+        want = d[k - 1]
+        if want not in '01':
+            st['skip'] += 1; ctrl.set(msg='잠금 정리 중 · ' + msg()); return ''
+        p = os.path.join(sdir, f'{sess}_{k:04d}.jpg')
+        if not os.path.isfile(p):
+            st['skip'] += 1; return ''
+        ref = Image.open(p).convert('RGB')
+        if ref.size != (S.W, S.H):
+            return f'화면 해상도({S.W}x{S.H})가 촬영 때({ref.size[0]}x{ref.size[1]})와 달라 멈췄습니다'
+        diff = region_diff(skill_region(arr, S), skill_region(np.asarray(ref), S))
+        if diff >= SAME_MAX:
+            return (f'{k}번째 기질이 촬영 때와 달라 멈췄습니다 (차이 {diff:.1f}). 촬영 뒤 가방이 바뀌었으면 '
+                    '"기존" 모드로 다시 찍고 스캔한 다음 잠금 정리를 하세요')
+        cur = lock_state(arr, S)
+        if cur is None:
+            return f'{k}번째 기질의 자물쇠 버튼을 찾지 못해 멈췄습니다 ("화면 분석 테스트"로 위치를 확인하세요)'
+        target = 'locked' if want == '1' else 'unlocked'
+        if cur == target:
+            st['keep'] += 1; ctrl.set(msg='잠금 정리 중 · ' + msg()); return ''
+        for attempt in range(2):
+            click(S.X(LOCK_HIT[0]), S.Y(LOCK_HIT[1]))
+            ctrl.wait(CLICK_WAIT)
+            end = time.time() + PANEL_WAIT * ctrl.slow
+            while time.time() < end:
+                _, a2 = grab()
+                if lock_state(a2, S) == target:
+                    st['lock' if want == '1' else 'unlock'] += 1
+                    ctrl.set(msg='잠금 정리 중 · ' + msg())
+                    return ''
+                ctrl.sleep(0.12 * ctrl.slow)
+        return f'{k}번째 기질의 자물쇠를 눌렀는데 상태가 바뀌지 않아 멈췄습니다 (확인 창이 뜨는지 확인하세요)'
+
+    why = walk_bag(ctrl, on_card, limit=len(d))
+    return st['lock'] + st['unlock'], f'{why} · {msg()}'
 
 
 # ================= 파밍 모드 (보상 획득 화면) =================
@@ -829,7 +959,7 @@ def run_test(ctrl):
     """지금 화면에서 찾은 줄·색·누를 위치를 그림으로 저장한다."""
     img, arr = grab()
     S = Screen(img)
-    if ctrl.mode == 'farm':
+    if ctrl.job == 'farm':
         dbg, summary = run_test_farm(ctrl, img, arr, S)
         return _save_test(ctrl, dbg, summary)
     rows = find_rows(arr, S)
@@ -849,10 +979,13 @@ def run_test(ctrl):
             cx, cy = S.X(G_LEFT + col * G_PITCH_X + G_CARD_W / 2), yb - S.Y(G_CARD_H * 0.56)
             dr.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(255, 0, 0))
         lines.append(f'{r + 1}줄(y={yb}{", 전체 보임" if full else ", 잘림"}): ' + ' '.join(names))
+    lx, ly, lw, lh = LOCK_BOX
+    dr.rectangle([S.X(lx), S.Y(ly), S.X(lx + lw), S.Y(ly + lh)], outline=(0, 160, 255), width=2)
+    lines.append(f'오른쪽 패널 자물쇠: {({"locked": "잠김", "unlocked": "풀림"}).get(lock_state(arr, S), "못 찾음")} (파란 상자)')
     wx0, wy0 = S.X(WPN_BOX[0]), S.YB(WPN_BOX[1])
     dr.rectangle([wx0, wy0, wx0 + S.X(WPN_BOX[2]), wy0 + S.X(WPN_BOX[3])], outline=(255, 255, 0), width=2)
     summary = (f'[기존] 화면 {S.W}x{S.H} ({S.ratio_name()}) · 줄 {len(rows)}개 찾음 · {"관리자" if is_admin() else "일반"} 권한\n'
-               + '\n'.join(lines[:8]))
+               + '\n'.join(lines[:7] + lines[-1:]))
     return _save_test(ctrl, dbg, summary)
 
 
@@ -900,6 +1033,18 @@ class Handler(BaseHTTPRequestHandler):
             mode = g('mode')
             ok, msg = c.start(delay, test=g('test') == '1', mode=mode if mode in MODES else None)
             return self._json(dict(c.status(), ok=ok, msg=msg if not ok else c.status()['msg']))
+        if u.path == '/lock':
+            try:
+                delay = max(3, min(60, int(g('delay') or START_DELAY)))
+            except ValueError:
+                delay = START_DELAY
+            sess, d = g('session'), g('d')
+            if not re.fullmatch(r'\d{8}_\d{6}', sess) or not re.fullmatch(r'[01-]{1,5000}', d):
+                return self._json({'ok': False, 'msg': '잠금 목록 형식이 올바르지 않습니다'})
+            if not os.path.isdir(os.path.join(c.root_dir, sess)):
+                return self._json({'ok': False, 'msg': f'도우미의 저장 폴더에 촬영 폴더 {sess}가 없습니다. 그 촬영을 한 도우미·저장 폴더에서 실행하세요'})
+            ok, msg = c.start(delay, mode='lock', plan={'session': sess, 'd': d})
+            return self._json(dict(c.status(), ok=ok, msg=msg if not ok else c.status()['msg']))
         if u.path == '/stop':
             c.stop(); return self._json({'ok': True})
         if u.path == '/list':
@@ -937,11 +1082,10 @@ class App:
         self.mode_var = tk.StringVar(value=ctrl.mode)
         tk.Radiobutton(mrow, text='기존 — 귀중품 창고 › 무기 기질 목록을 왼쪽 위부터 전부 눌러 찍기', variable=self.mode_var,
                        value='bag', command=self.set_mode).pack(anchor='w')
-        self.all_var = tk.BooleanVar(value=ctrl.bag_all)
-        tk.Checkbutton(mrow, text='4성(보라색) 이하도 찍기 (끄면 노란색 5성만 찍고 보라색에서 멈춤)', variable=self.all_var,
-                       command=self.set_all).pack(anchor='w', padx=(22, 0))
         tk.Radiobutton(mrow, text='파밍 — 응집점 보상 획득 화면의 노란색(무결) 기질을 하나씩 눌러 찍기', variable=self.mode_var,
                        value='farm', command=self.set_mode).pack(anchor='w')
+        tk.Label(mrow, text='잠금 정리(남길 기질 잠금 · 버릴 기질 해제)는 사이트 01번의 "잠금 정리" 버튼으로 시작합니다.',
+                 fg='#555', justify='left', wraplength=440).pack(anchor='w', pady=(2, 0))
         row = tk.Frame(f); row.pack(anchor='w', pady=(10, 4))
         tk.Button(row, text=f'시작 ({START_DELAY}초 뒤)', width=14, command=self.start).pack(side='left')
         tk.Button(row, text='중지 (F8)', width=10, command=ctrl.stop).pack(side='left', padx=6)
@@ -972,9 +1116,6 @@ class App:
     def set_mode(self):
         self.ctrl.set(mode=self.mode_var.get()); self.ctrl.save_settings()
 
-    def set_all(self):
-        self.ctrl.set(bag_all=bool(self.all_var.get())); self.ctrl.save_settings()
-
     def start(self):
         ok, msg = self.ctrl.start(START_DELAY, mode=self.mode_var.get())
         if not ok:
@@ -1001,9 +1142,9 @@ class App:
             self.n_lbl = tk.Label(n, bg='#FFE400', fg='#111', font=('Malgun Gothic', 16, 'bold'), padx=24, pady=14, justify='center')
             self.n_lbl.pack()
             self.notice = n
-        what = '화면을 분석합니다' if test else '스크린샷을 반복해서 찍습니다'
-        mode = self.ctrl.mode
-        self.n_lbl.config(text=f'[{MODES[mode]}] {max(0, int(sec + 0.99))}초 뒤에 {what}\n{GUIDE[mode]}\n멈추기: F8')
+        job = self.ctrl.job
+        what = '화면을 분석합니다' if test else ('잠금 상태를 정리합니다' if job == 'lock' else '스크린샷을 반복해서 찍습니다')
+        self.n_lbl.config(text=f'[{JOBS[job]}] {max(0, int(sec + 0.99))}초 뒤에 {what}\n{GUIDE[job]}\n멈추기: F8')
         self.notice.update_idletasks()
         w = self.notice.winfo_width(); sw = self.notice.winfo_screenwidth()
         self.notice.geometry(f'+{(sw - w) // 2}+40')

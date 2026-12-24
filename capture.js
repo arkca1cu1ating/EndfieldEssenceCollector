@@ -13,7 +13,8 @@ const HELPER_EXE = 'EssenceCaptureHelper.exe';
 const CAP_MODE_KEY = 'essence-cap-mode';   // 마지막으로 고른 촬영 모드 (기질 데이터와 별도 저장)
 const CAP_MODES = {
   bag: { name: '기존', guide: '<b>귀중품 창고 › 무기 기질</b> 목록을 맨 위로 올려 두세요' },
-  farm: { name: '파밍', guide: '<b>응집점 보상 획득 화면</b>을 띄워 두세요 (설명 창은 닫힌 상태)' }
+  farm: { name: '파밍', guide: '<b>응집점 보상 획득 화면</b>을 띄워 두세요 (설명 창은 닫힌 상태)' },
+  lock: { name: '잠금', guide: '<b>귀중품 창고 › 무기 기질</b> 목록을 맨 위로 올려 두세요 (촬영 때와 같은 정렬)' }
 };
 const capMode = () => (CAP_MODES[$('capMode').value] ? $('capMode').value : 'bag');
 /* 도우미 exe 받을 주소.
@@ -42,7 +43,9 @@ function capRender() {
   $('capStop').disabled = !running;
   $('capStart').disabled = running;
   if (!cap.ok || !s) return;
-  capShow(`<b>도우미 연결됨</b>${s.mode && CAP_MODES[s.mode] ? ` · [${CAP_MODES[s.mode].name}]` : ''} · ${CAP_STATE[s.state] || esc(s.state)}${s.msg ? ' · ' + esc(s.msg) : ''}${s.count ? ` · 이번 촬영 ${s.count}장` : ''}
+  const job = s.job || s.mode;
+  $('capLock').disabled = running;
+  capShow(`<b>도우미 연결됨</b>${job && CAP_MODES[job] ? ` · [${CAP_MODES[job].name}]` : ''} · ${CAP_STATE[s.state] || esc(s.state)}${s.msg ? ' · ' + esc(s.msg) : ''}${s.count ? ` · 이번 촬영 ${s.count}장` : ''}
     <br><span class="hint">저장 폴더: ${esc(s.folder || '')}</span>`, s.state === 'error' ? 'err' : 'ok');
 }
 async function capConnect(quiet) {
@@ -60,8 +63,9 @@ function capNotice(sec) {
   const el = $('capNotice');
   if (sec == null) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
-  const m = CAP_MODES[(cap.st && cap.st.mode) || capMode()] || CAP_MODES.bag;
-  el.innerHTML = `<b>${Math.max(0, Math.ceil(sec))}</b><span>초 뒤에 <b>${m.name}</b> 모드로 스크린샷을 반복해서 찍습니다.<br>지금 게임으로 전환해 ${m.guide}. 멈추기: <b>F8</b></span>`;
+  const job = (cap.st && (cap.st.job || cap.st.mode)) || capMode();
+  const m = CAP_MODES[job] || CAP_MODES.bag;
+  el.innerHTML = `<b>${Math.max(0, Math.ceil(sec))}</b><span>초 뒤에 <b>${m.name}</b> 모드로 ${job === 'lock' ? '자물쇠를 정리합니다' : '스크린샷을 반복해서 찍습니다'}.<br>지금 게임으로 전환해 ${m.guide}. 멈추기: <b>F8</b></span>`;
 }
 async function capStart() {
   if (busy) return toast('스캔이 끝난 뒤에 시작하세요');
@@ -88,7 +92,7 @@ function capWatch() {
     if (s.state !== 'countdown' && s.state !== 'running') {
       clearInterval(cap.poll); cap.poll = null;
       toast(`자동 촬영 ${CAP_STATE[s.state] || s.state}: ${s.msg || ''}`);
-      if (s.count && $('capAutoScan').checked) capLoad(s.session);
+      if (s.job !== 'lock' && s.count && $('capAutoScan').checked) capLoad(s.session);
     }
   }, 500);
 }
@@ -118,11 +122,59 @@ async function capLoad(session) {
   } catch (e) { toast('사진을 가져오지 못했습니다: ' + e.message); }
   finally { cap.loading = false; capRender(); }
 }
+/* ================= 잠금 정리 =================
+   가장 최근의 "기존" 촬영(창고 화면 사진) 순서대로, 칸마다 잠금('1') · 해제('0') · 그대로('-')를 정한다.
+   - 장착 · 장착 추천 · 도감 보관 기질 → 잠금 (남길 것)
+   - 초과(버릴 것)이거나, 초과 정리로 목록에서 지운 기질 → 해제 (게임에서 한꺼번에 버리기 쉽게)
+   - 확인 필요 · 읽지 못한 사진 → 그대로
+   도우미는 같은 순서로 목록을 돌며, 칸마다 패널을 촬영 때 사진과 비교해 같은 기질일 때만 자물쇠를 누른다. */
+const SHOT_RE = /^(\d{8}_\d{6})_(\d{4})\.(?:jpg|png)$/;
+function lockPlan() {
+  const sess = new Map();     // 촬영 폴더 → 창고 화면 기질 수
+  for (const it of db.items) {
+    const m = SHOT_RE.exec(it.src || '');
+    if (m && it.ocr && it.ocr.k === 'A') sess.set(m[1], (sess.get(m[1]) || 0) + 1);
+  }
+  if (!sess.size) return null;
+  const session = [...sess.keys()].sort().pop();     // 가장 최근 촬영
+  const plan = buildPlan(), d = [];
+  const put = (n, ch) => { while (d.length < n) d.push('-'); d[n - 1] = ch; };
+  for (const k of Object.keys(db.seen)) {            // 초과 정리로 지운 기질: 처리 기록만 남아 있음 → 해제
+    const m = SHOT_RE.exec(k.split('|')[0]);
+    if (m && m[1] === session) put(+m[2], '0');
+  }
+  for (const it of db.items) {
+    const m = SHOT_RE.exec(it.src || '');
+    if (!m || m[1] !== session) continue;
+    const u = plan.usage(it);
+    put(+m[2], u === 'check' ? '-' : u === 'drop' ? '0' : '1');
+  }
+  const cnt = c => d.filter(x => x === c).length;
+  return { session, d: d.join(''), lock: cnt('1'), unlock: cnt('0'), skip: cnt('-') };
+}
+async function capLock() {
+  if (busy) return toast('스캔이 끝난 뒤에 시작하세요');
+  const p = lockPlan();
+  if (!p) return toast('잠금 정리에 쓸 "기존" 촬영 기록이 없습니다. 먼저 기존 모드로 찍고 스캔하세요');
+  if (!confirm(`잠금 정리\n최근 기존 촬영(${p.session}) 순서대로 ${p.d.length}칸을 돌며\n` +
+    `잠금 ${p.lock}칸 · 해제 ${p.unlock}칸 · 그대로 ${p.skip}칸으로 맞춥니다.\n\n` +
+    `잠금 = 장착·장착 추천·도감 보관, 해제 = 초과(버릴 것)\n촬영한 뒤 게임에서 기질을 버리거나 새로 얻었다면 기존 모드로 다시 찍고 스캔한 뒤 하세요.\n` +
+    `(가방이 바뀌어 다른 기질이 나오면 도우미가 그 자리에서 멈춥니다)\n\n계속할까요?`)) return;
+  if (!(await capConnect())) return;
+  try {
+    const r = await capJSON(`/lock?delay=${CAP_DELAY}&session=${p.session}&d=${p.d}`, 5000);
+    if (!r.ok) return toast(r.msg || '시작하지 못했습니다');
+    cap.st = r; capRender(); capNotice(CAP_DELAY);
+    toast(`[잠금] ${CAP_DELAY}초 뒤에 자물쇠를 정리합니다`);
+    capWatch();
+  } catch (e) { toast(/HTTP 404/.test(e.message) ? '도우미가 이전 버전입니다. 새 EssenceCaptureHelper.exe로 바꾸세요' : '시작 요청 실패: ' + e.message); }
+}
 function initCapture() {
   $('capConnect').addEventListener('click', () => capConnect(false).then(ok => ok && toast('촬영 도우미에 연결했습니다')));
   $('capStart').addEventListener('click', capStart);
   $('capStop').addEventListener('click', capStop);
   $('capLoad').addEventListener('click', () => capLoad(''));
+  $('capLock').addEventListener('click', capLock);
   $('capStop').disabled = true;
   const sel = $('capMode');
   try { const v = localStorage.getItem(CAP_MODE_KEY); if (CAP_MODES[v]) sel.value = v; } catch (e) { /* 저장 못 해도 동작 */ }

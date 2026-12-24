@@ -50,8 +50,31 @@ const REWARD = {
 /* 화면비 허용 범위: 16:10(1.6) ~ 16:9(1.78) */
 const ratioOkOf = (w, h) => { const r = w / h; return r > 1.58 && r < 1.8; };
 const shiftR = (r, oy) => { const q = r.slice(); q[1] += oy; return q; };
-/* 창고 화면 장착 무기 칸. 16:10이면 바로 위에 "기질 찜 목록 선택 무기" 줄이 있어 위쪽을 조금 줄인다 */
+/* 창고 화면 장착 무기 칸 (예비 위치). 실제로는 findEquipBox로 장착 칸의 밝은 바탕 상자를 찾아 그 안만 읽는다 */
 const wpnRect = oy => oy > 20 ? [LAYOUTS.A.wpn[0], LAYOUTS.A.wpn[1] + oy + 8, LAYOUTS.A.wpn[2], LAYOUTS.A.wpn[3] - 8] : LAYOUTS.A.wpn;
+/* 장착 칸 찾기: 장착된 기질만 오른쪽 아래에 "무기 이름 / 장착 완료"가 든 밝은 회색 상자(밝기 약 35~42, 높이 약 60)가 생긴다.
+   그 위의 "기질 찜 목록 선택 무기"(무기 이름 / 노란 "완벽한 조합")는 바탕이 어두워 상자가 없다.
+   상자 오른쪽(글자가 없는 x 1800~1860)의 줄별 밝기로 상자를 찾는다. 없으면 null = 장착 안 됨.
+   1920 기준. 16:9에서 상자는 y 896~956, 16:10에서는 oy(120)만큼 아래 */
+function findEquipBox(bmp, sx, sy, oy = 0) {
+  const r = [1800, 850 + oy, 60, 235];
+  const { L, w, h } = regionLum(bmp, r, sx, sy);
+  const rowOk = [];
+  for (let y = 0; y < h; y++) {
+    let sum = 0, sq = 0;
+    for (let x = 0; x < w; x++) { const v = L[y * w + x]; sum += v; sq += v * v; }
+    const m = sum / w, sd = Math.sqrt(Math.max(0, sq / w - m * m));
+    rowOk.push(m >= 27 && m <= 70 && sd < 14);
+  }
+  let best = null, a = -1;
+  for (let y = 0; y <= h; y++) {
+    if (y < h && rowOk[y]) { if (a < 0) a = y; continue; }
+    if (a >= 0) { const len = (y - a) / sy; if (len >= 40 && len <= 95) best = [a, y - 1]; a = -1; }   // 맨 아래 상자를 쓴다
+  }
+  if (!best) return null;
+  const top = r[1] + best[0] / sy, bot = r[1] + best[1] / sy;
+  return [1553, top + 2, 312, bot - top - 4];
+}
 /* 식각 화면(B)은 16:10 예시가 없어 위치를 모른다. 위 고정·가운데·아래 고정을 모두 시도한다 */
 const bOffsets = oy => oy > 20 ? [Math.round(oy / 2), 0, oy] : [0];
 function layOf(key, oy) {
@@ -221,6 +244,8 @@ function judgeWeapon(it, text) {
   if (!v && !text) return;
   if (!db.weapons.length) { it.wq = 1; return; }     // 무기 목록을 불러온 뒤 다시 판정
   const texts = v ? v.t : String(text).split('\n');
+  // v16 이전 스캔: 장착 칸 대신 찜 목록의 노란 "완벽한 조합"을 읽은 경우는 장착 아님
+  if (v && !v.box && !isDone(v.d) && /[벽력]한|조합|한\s*조/.test(texts.join(' '))) return;
   if (!(v ? !!v.eq : texts.some(isDone))) return;
   const m = pickWeapon(texts, v ? v.ww : 0, it.c);
   if (!m.name) { it.st = 'check'; it.why = '장착 완료 표시는 있지만 무기 이름을 읽지 못했습니다. 아래에서 무기를 고르세요.'; return; }
@@ -440,14 +465,17 @@ function lineBoxes(bmp, r, sx, sy, thrMin = 0) {
 const padR = (q, p, py = Math.ceil(p / 2)) => [q[0] - p, q[1] - py, q[2] + p * 2, q[3] + py * 2];
 const charsOf = names => [...new Set(names.join('').replace(/\s/g, ''))].join('') + ' ';
 async function readWeapon(bmp, eng, sx, sy, code, oy = 0) {
-  const WR = wpnRect(oy);
+  const box = findEquipBox(bmp, sx, sy, oy);
+  // 장착 칸 상자가 없으면 장착되지 않은 기질 (찜 목록의 무기 이름·"완벽한 조합"은 읽지 않는다)
+  if (!box) return { t: [], ww: 0, eq: 0, box: 0 };
+  const WR = box;
   const all = db.weapons.map(w => w.name);
   const cands = db.weapons.filter(w => patMatch(w.pattern, code)).map(w => w.name);
   let boxes = lineBoxes(bmp, WR, sx, sy);
   // 두 줄이 하나로 붙어 보이면(예: 화면 오른쪽 아래의 흐린 "Windows 정품 인증" 글씨가 두 줄 사이에 겹침)
   // 흐린 글씨를 빼는 높은 기준으로 다시 찾는다. 글자 한 줄 높이는 1920 기준 약 22px
   if (boxes.some(b => b.rect[3] > 34)) { const b2 = lineBoxes(bmp, WR, sx, sy, 150); if (b2.length >= boxes.length) boxes = b2; }
-  const v = { t: [], ww: 0, eq: 0 };
+  const v = { t: [], ww: 0, eq: 0, box: 1, r: WR.map(n => Math.round(n)) };
   if (!boxes.length) {                       // 글자 줄이 없으면 장착되지 않은 기질
     await setWpn(eng, charsOf(all.concat('장착완료')), '6');
     const t = await ocrOf(eng.wpn, prepCrop(bmp, WR, sx, sy, 2.5));
@@ -516,7 +544,7 @@ async function processFile(file, eng) {
     db.items.push(item);
     db.seen[fkey] = 1;
     thumbs.set(item.id, makeThumb(bmp, res.lay.thumb, sx, sy));
-    if (res.key === 'A' && (item.wn || item.why)) wthumbs.set(item.id, makeThumb(bmp, wpnRect(oy), sx, sy));
+    if (res.key === 'A' && (item.wn || item.why)) wthumbs.set(item.id, makeThumb(bmp, wv && wv.r ? wv.r : wpnRect(oy), sx, sy));
     if (applyScanEquip(item)) item._eq = 1;
     return item;
   } finally { bmp.close && bmp.close(); }
