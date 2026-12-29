@@ -1,12 +1,12 @@
 'use strict';
 /* ================= 기본 데이터 ================= */
-const SETS = ['민힘의지주', '공생물열전냉자치오궁아유', '강억추분사기잔고의골방어흐효'];
+const SETS = ['민힘의지주', '공생물열전냉자치오궁아유', '강억추분사기잔고의골방어흐효영'];   // v18: 3번째 '영'(영속)은 기존 데이터 호환을 위해 맨 뒤에 추가
 /* 게임에 표시되는 전체 이름 (SETS와 같은 순서). OCR 결과를 이 이름들과 비교해 판별 */
 const NAMES = [
   ['민첩 증가', '힘 증가', '의지 증가', '지능 증가', '주요 능력치 증가'],
   ['공격력 증가', '생명력 증가', '물리 피해 증가', '열기 피해 증가', '전기 피해 증가', '냉기 피해 증가',
    '자연 피해 증가', '치명타 확률 증가', '오리지늄 아츠 강도 증가', '궁극기 충전 효율 증가', '아츠 피해 증가', '치유 효율 증가'],
-  ['강공', '억제', '추격', '분쇄', '사기', '기예', '잔혹', '고통', '의료', '골절', '방출', '어둠', '흐름', '효율']
+  ['강공', '억제', '추격', '분쇄', '사기', '기예', '잔혹', '고통', '의료', '골절', '방출', '어둠', '흐름', '효율', '영속']
 ];
 /* OCR이 쓸 수 있는 글자를 전체 이름에 나오는 글자로 제한 */
 const KOR_WHITELIST = [...new Set(NAMES.flat().join('').replace(/\s/g, ''))].join('') + ' ';
@@ -124,7 +124,22 @@ function save() {
   }, 300);
 }
 const codeStr = c => SETS[0][c[0]] + SETS[1][c[1]] + SETS[2][c[2]];
-const comboNo = c => c[0] * 168 + c[1] * 14 + c[2] + 1;
+/* 조합 번호: 1번째 5 × 2번째 12 × 3번째 15 = 900종 (v18: 3번째에 '영속' 추가) */
+const N2 = SETS[1].length, N3 = SETS[2].length, N23 = N2 * N3, NCOMBO = SETS[0].length * N23;
+const comboOf = n0 => [Math.floor(n0 / N23), Math.floor(n0 / N3) % N2, n0 % N3];   // n0: 0 ~ NCOMBO-1
+const comboNo = c => c[0] * N23 + c[1] * N3 + c[2] + 1;
+/* v18.1: data/sites.json 어느 응집점의 attr·skill에도 없는 2·3번째 기질(예: 아직 거점이 없는 '영속')은
+   파밍 추천 · 도감 수 · 목표 달성 조건에서 없는 것으로 본다. sites.json에 넣고 다시 불러오면 자동으로 다시 들어간다.
+   체크 해제한 응집점도 '나오는 곳'으로 센다. sites.json을 아직 못 읽었으면 전부 나오는 것으로 본다. */
+function dropSets() {
+  const regs = typeof SITE_REGIONS !== 'undefined' ? SITE_REGIONS : [];
+  if (!regs.length) return null;
+  const A = new Set(), R = new Set();
+  for (const r of regs) for (const s of r.sites) { for (const ch of s.attrs || '') A.add(ch); for (const ch of s.series || '') R.add(ch); }
+  return { A, R };
+}
+const canFarm = (c, ds) => !ds || (ds.A.has(SETS[1][c[1]]) && ds.R.has(SETS[2][c[2]]));
+const patFarmable = (pat, ds) => !ds || ((pat[1] === '-' || ds.A.has(pat[1])) && (pat[2] === '-' || ds.R.has(pat[2])));
 const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const clampLv = l => l.map((v, p) => Math.min(MAXLV[p], Math.max(1, v | 0 || 1)));
 /* 최고 수치(663)까지 남은 재화. 적을수록 좋은 기질 */
@@ -697,7 +712,7 @@ function noteNew(news, quiet, title) {
   const combos = [...new Set(news.map(i => comboNo(i.c)))];
   const entries = combos.map(n => {
     const same = db.items.filter(i => i.st !== 'check' && comboNo(i.c) === n).concat(removed.filter(i => comboNo(i.c) === n));
-    const c = [Math.floor((n - 1) / 168), Math.floor((n - 1) / 14) % 12, (n - 1) % 14];
+    const c = comboOf(n - 1);
     return { t: Date.now(), n, code: codeStr(c), rows: same.slice().sort(better).map(row) };
   });
   const others = removed.filter(i => !combos.includes(comboNo(i.c)));
@@ -718,23 +733,24 @@ function logVerdict(e) {
   return parts.join(' · ');
 }
 /* ================= 백업 키 =================
-   EF2-: [2, k, n(varint), Rice 비트열 | 장착 수(varint), (기질 순번 varint, 무기 이름 해시 2바이트)…, CRC8]
-   값 = 조합(0~839) × 108 + (1번째-1)×18 + (2번째-1)×3 + (3번째-1)
-   EF1-(이전 버전) 키도 복원 가능 */
+   EF3-: [3, k, n(varint), Rice 비트열 | 장착 수(varint), (기질 순번 varint, 무기 이름 해시 2바이트)…, CRC8]
+   값 = 조합(0~899) × 108 + (1번째-1)×18 + (2번째-1)×3 + (3번째-1)
+   EF2-·EF1-(3번째 기질이 14종이던 v17까지의 키)도 복원 가능 */
 function b64url(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function unb64url(str) { str = str.replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '='; const s = atob(str); return Uint8Array.from(s, c => c.charCodeAt(0)); }
 function crc8(bytes) { let c = 0; for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = c & 0x80 ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff; } return c; }
 function hash16(s) { let h = 0x811c9dc5; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return (h ^ (h >>> 16)) & 0xffff; }
 const putVar = (out, n) => { do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); };
 const itemVal = i => { const l = clampLv(i.l); return (comboNo(i.c) - 1) * 108 + (l[0] - 1) * 18 + (l[1] - 1) * 3 + (l[2] - 1); };
-const valItem = v => { const combo = Math.floor(v / 108), r = v % 108; return { c: [Math.floor(combo / 168), Math.floor(combo / 14) % 12, combo % 14], l: [Math.floor(r / 18) + 1, Math.floor(r / 3) % 6 + 1, r % 3 + 1] }; };
+const oldCombo = n0 => [Math.floor(n0 / 168), Math.floor(n0 / 14) % 12, n0 % 14];   // EF1·EF2 키 (v17까지, 3번째 14종)
+const valItem = (v, old) => { const combo = Math.floor(v / 108), r = v % 108; return { c: old ? oldCombo(combo) : comboOf(combo), l: [Math.floor(r / 18) + 1, Math.floor(r / 3) % 6 + 1, r % 3 + 1] }; };
 function encodeKey(items, weapons) {
   const arr = items.map(i => ({ i, v: itemVal(i) })).sort((a, b) => a.v - b.v || a.i.id - b.i.id);
   const pos = new Map(arr.map((x, n) => [x.i.id, n]));
   const deltas = arr.map((x, n) => x.v - (n ? arr[n - 1].v : 0));
   let k = 0, best = Infinity;
   for (let t = 0; t < 20; t++) { const bits = deltas.reduce((s, d) => s + (d >> t) + 1 + t, 0); if (bits < best) { best = bits; k = t; } }
-  const out = [2, k]; putVar(out, arr.length);
+  const out = [3, k]; putVar(out, arr.length);
   let acc = 0, nb = 0;
   const put = bit => { acc = (acc << 1) | bit; if (++nb === 8) { out.push(acc); acc = 0; nb = 0; } };
   for (const d of deltas) { let q = d >> k; while (q--) put(1); put(0); for (let i = k - 1; i >= 0; i--) put((d >> i) & 1); }
@@ -743,15 +759,16 @@ function encodeKey(items, weapons) {
   putVar(out, eq.length);
   for (const w of eq) { putVar(out, pos.get(w.equip)); const h = hash16(w.name); out.push(h >> 8, h & 0xff); }
   out.push(crc8(out));
-  return 'EF2-' + b64url(out);
+  return 'EF3-' + b64url(out);
 }
 function decodeKey(key) {
-  const m = String(key).match(/EF([12])-([A-Za-z0-9_-]+)/);
+  const m = String(key).match(/EF([123])-([A-Za-z0-9_-]+)/);
   if (!m) throw new Error('백업 키 형식이 아닙니다');
   const bytes = unb64url(m[2]);
   if (bytes.length < 4 || crc8(bytes.slice(0, -1)) !== bytes[bytes.length - 1]) throw new Error('키가 손상되었습니다 (일부가 빠졌거나 오타)');
   let p = 0;
   const ver = bytes[p++];
+  if (ver < 1 || ver > 3) throw new Error('이 사이트보다 새 버전의 백업 키입니다');
   const L = ver === 1 ? bytes[p++] : 0, k = bytes[p++];
   const getVar = () => { let n = 0, sh = 0, b; do { b = bytes[p++]; n |= (b & 0x7f) << sh; sh += 7; } while (b & 0x80); return n; };
   const n = getVar();
@@ -765,14 +782,15 @@ function decodeKey(key) {
     if (ver === 1) {
       const combo = Math.floor(v / L ** 3), lv = v % L ** 3;
       if (combo > 839) throw new Error('키 값이 올바르지 않습니다');
-      items.push({ c: [Math.floor(combo / 168), Math.floor(combo / 14) % 12, combo % 14], l: clampLv([Math.floor(lv / (L * L)) + 1, Math.floor(lv / L) % L + 1, lv % L + 1]) });
+      items.push({ c: oldCombo(combo), l: clampLv([Math.floor(lv / (L * L)) + 1, Math.floor(lv / L) % L + 1, lv % L + 1]) });
     } else {
-      if (v >= 840 * 108) throw new Error('키 값이 올바르지 않습니다');
-      items.push(valItem(v));
+      const old = ver === 2;
+      if (v >= (old ? 840 : NCOMBO) * 108) throw new Error('키 값이 올바르지 않습니다');
+      items.push(valItem(v, old));
     }
   }
   const equips = [];
-  if (ver === 2) {
+  if (ver >= 2) {
     p = Math.ceil(bit / 8);
     const e = getVar();
     for (let i = 0; i < e; i++) { const idx = getVar(); const h = (bytes[p] << 8) | bytes[p + 1]; p += 2; equips.push({ idx, h }); }
@@ -841,7 +859,9 @@ function renderLog() {
 function renderGoal(plan) {
   const goal = db.goal;
   document.querySelectorAll('input[name=goal]').forEach(r => { r.checked = +r.value === goal; });
-  const W = db.weapons.length;
+  const W = db.weapons.length, ds = dropSets();
+  // 나오는 응집점이 없는 기질만 맞는 무기는 (아직 끼우지 않았으면) 목표 달성 조건에서 뺀다
+  const Wok = db.weapons.filter(w => w.equip != null || patFarmable(w.pattern, ds)).length;
   const recs = [...plan.rec.values()];
   const miss = recs.filter(r => r.type === 'missing').length;
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
@@ -850,11 +870,14 @@ function renderGoal(plan) {
     <div class="stat"><b>${equipped} / ${W}</b><span>장착 완료 무기</span><div class="bar"><i style="width:${pct(equipped, W)}%"></i></div></div>
     <div class="stat"><b>${recs.filter(r => r.type === 'equip').length}</b><span>장착 대기 (확인 필요)</span></div>
     <div class="stat"><b>${recs.filter(r => r.type === 'swap').length}</b><span>더 좋은 기질로 교체 가능</span></div>
-    <div class="stat"><b>${miss}</b><span>아직 없는 무기 기질</span></div>`;
+    <div class="stat"><b>${miss}</b><span>아직 없는 무기 기질</span></div>`
+    + (W > Wok ? `<div class="stat"><b>${W - Wok}</b><span>나오는 응집점이 없는 무기 (목표에서 제외)</span></div>` : '');
   const have = plan.keepOf.size;
-  html += `<div class="stat"><b>${have} / 840</b><span>도감 (보관용 기질)</span><div class="bar"><i style="width:${pct(have, 840)}%"></i></div></div>`;
-  if (goal === 2 && equipped === W && W > 0 && have === 840) html += `<div class="stat"><b>\uD83C\uDF89</b><span>2차 목표 달성</span></div>`;
-  else if (goal === 1 && equipped === W && W > 0) html += `<div class="stat"><b>\uD83C\uDF89</b><span>1차 목표 달성</span></div>`;
+  let dexAll = 0;   // 나오는 조합 + 이미 가진 (나오지 않는) 조합
+  for (let n = 0; n < NCOMBO; n++) if (canFarm(comboOf(n), ds) || plan.keepOf.has(n + 1)) dexAll++;
+  html += `<div class="stat"><b>${have} / ${dexAll}</b><span>도감 (보관용 기질)${dexAll < NCOMBO ? ` · 나오는 응집점이 없는 ${NCOMBO - dexAll}종 제외` : ''}</span><div class="bar"><i style="width:${pct(have, dexAll)}%"></i></div></div>`;
+  if (goal === 2 && equipped >= Wok && Wok > 0 && have >= dexAll) html += `<div class="stat"><b>\uD83C\uDF89</b><span>2차 목표 달성</span></div>`;
+  else if (goal === 1 && equipped >= Wok && Wok > 0) html += `<div class="stat"><b>\uD83C\uDF89</b><span>1차 목표 달성</span></div>`;
   $('goalSummary').innerHTML = html;
   const q = $('weaponSearch').value.trim();
   const todoOnly = $('todoOnly').checked;
@@ -883,7 +906,7 @@ function renderGoal(plan) {
     if (r.type === 'equip') body += `<div class="wmsg">이 기질을 끼워야 합니다: ${essHTML(r.item)}${from}</div><div class="row wbtns"><button class="btn small primary" data-act="equip" data-item="${r.item.id}" type="button">끼웠음 (확인)</button></div>`;
     else if (r.type === 'swap') body += `<div class="wmsg">더 좋은 기질로 바꿔 끼우세요: ${essHTML(r.item)}${from}${r.lost ? `<br>지금 기질은 ${esc(r.lost.name)}(으)로 옮깁니다.` : ''}</div><div class="row wbtns"><button class="btn small primary" data-act="equip" data-item="${r.item.id}" type="button">교체했음 (확인)</button></div>`;
     else if (r.type === 'wrong') body += `<div class="wmsg miss">장착된 기질이 필요 기질과 맞지 않습니다.</div>`;
-    else if (r.type === 'missing') body += r.lost ? `<div class="wmsg miss">지금 기질은 성급이 더 높은 ${esc(r.lost.name)}에 줘야 합니다. 맞는 다른 기질이 없습니다.</div>` : `<div class="wmsg miss">맞는 기질이 아직 없습니다.</div>`;
+    else if (r.type === 'missing') body += r.lost ? `<div class="wmsg miss">지금 기질은 성급이 더 높은 ${esc(r.lost.name)}에 줘야 합니다. 맞는 다른 기질이 없습니다.</div>` : `<div class="wmsg miss">맞는 기질이 아직 없습니다.${patFarmable(w.pattern, ds) ? '' : ' 지금은 이 기질이 나오는 응집점이 없어 목표·파밍에서 뺍니다. (data/sites.json에 추가되면 자동으로 들어갑니다)'}</div>`;
     const cls = r.type === 'done' ? 's-done' : r.type === 'missing' || r.type === 'wrong' ? 's-missing' : 's-' + r.type;
     return `<div class="wcard ${cls}" data-wid="${w.id}">${img}<div class="wbody">
       <div class="wname" title="${esc(w.name)}">${esc(w.name)}</div>
@@ -907,7 +930,7 @@ function renderGoal(plan) {
 /* 필요 기질 정렬 키: 조합 번호 순. '-'(아무거나)는 그 자리의 맨 뒤 */
 function patKey(pat) {
   const v = [0, 1, 2].map(p => pat[p] === '-' ? SETS[p].length : SETS[p].indexOf(pat[p]));
-  return v[0] * 13 * 15 + v[1] * 15 + v[2];
+  return (v[0] * (N2 + 1) + v[1]) * (N3 + 1) + v[2];
 }
 /* 기질 id 순 보기의 묶음 머리: 번호, 코드, 이 조합의 보유 기질(좋은 순)과 용도 */
 function groupHead(pat, plan) {
@@ -923,7 +946,7 @@ function groupHead(pat, plan) {
     <span class="hint">무기 ${ws.length}개 · 보유 ${its.length}개</span>
     <span class="gess">${shown.map(tag).join('') || '<span>보유 없음</span>'}${its.length > shown.length ? `<span>외 ${its.length - shown.length}개</span>` : ''}</span></div>`;
 }
-/* 840종 도감 표: 1번째 기질마다 12×14 표.
+/* 900종 도감 표: 1번째 기질마다 12×15 표.
    초록 = 보유(무기용·도감용, 초과 제외) · 테두리 = 4~6성 무기의 필요 기질(3성 제외) */
 function renderDex(plan) {
   const own = new Map();
@@ -933,26 +956,26 @@ function renderDex(plan) {
     const w = u === 'equip' ? plan.equipOf.get(i.id) : u === 'rec' ? plan.recOf.get(i.id) : null;
     own.get(n).push(`${i.l.join('')}${w ? '(' + w.name + (u === 'rec' ? ' 추천' : '') + ')' : u === 'keep' ? '(도감)' : ''}`);
   }
-  const wmap = new Map();
+  const wmap = new Map(), ds = dropSets();
   const big = db.weapons.filter(w => starOf(w) >= 4);
-  for (let n = 0; n < 840; n++) {
-    const c = [Math.floor(n / 168), Math.floor(n / 14) % 12, n % 14];
+  for (let n = 0; n < NCOMBO; n++) {
+    const c = comboOf(n);
     const ws = big.filter(w => patMatch(w.pattern, c));
     if (ws.length) wmap.set(n + 1, ws);
   }
   let dex = '';
   for (let a = 0; a < 5; a++) {
-    let cntOwn = 0, cntKeep = 0;
-    for (let k = 1; k <= 168; k++) { const n = a * 168 + k; if (own.has(n)) cntOwn++; if (plan.keepOf.has(n)) cntKeep++; }
-    dex += `<div class="dexblock"><table><caption>${SETS[0][a]} <span class="hint">보유 ${cntOwn} · 도감 ${cntKeep} / 168</span></caption><tr><th></th>${[...SETS[2]].map(ch => `<th>${ch}</th>`).join('')}</tr>`;
-    for (let b = 0; b < 12; b++) {
+    let cntOwn = 0, cntKeep = 0, cntAll = 0;
+    for (let k = 1; k <= N23; k++) { const n = a * N23 + k; if (own.has(n)) cntOwn++; if (plan.keepOf.has(n)) cntKeep++; if (plan.keepOf.has(n) || canFarm(comboOf(n - 1), ds)) cntAll++; }
+    dex += `<div class="dexblock"><table><caption>${SETS[0][a]} <span class="hint">보유 ${cntOwn} · 도감 ${cntKeep} / ${cntAll}</span></caption><tr><th></th>${[...SETS[2]].map(ch => `<th>${ch}</th>`).join('')}</tr>`;
+    for (let b = 0; b < N2; b++) {
       dex += `<tr><th>${SETS[1][b]}</th>`;
-      for (let c = 0; c < 14; c++) {
-        const n = a * 168 + b * 14 + c + 1, o = own.get(n), ws = wmap.get(n);
+      for (let c = 0; c < N3; c++) {
+        const n = a * N23 + b * N3 + c + 1, o = own.get(n), ws = wmap.get(n);
         const t = `#${n} ${SETS[0][a]}${SETS[1][b]}${SETS[2][c]} (${NAMES[0][a].replace(/\s*증가$/, '')}/${NAMES[1][b].replace(/\s*증가$/, '')}/${NAMES[2][c]})`
           + (ws ? ' · 무기: ' + ws.map(w => `${w.name}(${w.star}성)`).join(', ') : '')
-          + (o ? ' · 보유: ' + o.join(' ') : ' · 없음');
-        dex += `<td class="${o ? 'have' : ''}${ws ? ' wpn' : ''}" title="${esc(t)}"></td>`;
+          + (o ? ' · 보유: ' + o.join(' ') : canFarm([a, b, c], ds) ? ' · 없음' : ' · 없음 (나오는 응집점이 없어 도감 수에서 제외)');
+        dex += `<td class="${o ? 'have' : ''}${ws ? ' wpn' : ''}${!o && !canFarm([a, b, c], ds) ? ' nofarm' : ''}" title="${esc(t)}"></td>`;
       }
       dex += '</tr>';
     }
@@ -1140,7 +1163,7 @@ function init() {
     const key = db.items.length ? makeKey() : '';
     const idx = new Map(db.items.map((i, n) => [i.id, n]));
     const data = {
-      app: 'essence-scanner', version: 10, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
+      app: 'essence-scanner', version: 11, created: new Date().toISOString(), goal: db.goal, lowCost: db.lowCost, key,
       items: db.items.map(i => ({ c: codeStr(i.c), l: i.l.join(''), st: i.st, src: i.src || '' })),
       // 장착 정보만 이름 기준으로 저장 (무기 목록·사진은 data/·images/ 폴더에서 관리)
       weapons: (syncEquips(), Object.entries(db.equips)).filter(([, id]) => idx.has(id)).map(([name, id]) => ({ name, equip: idx.get(id) })),
@@ -1190,7 +1213,7 @@ function init() {
     const text = await f.text();
     let data = null; try { data = JSON.parse(text); } catch (err) {}
     if (data && data.app === 'essence-scanner') return restoreJSON(data);
-    const m = text.match(/EF[12]-[A-Za-z0-9_-]+/);
+    const m = text.match(/EF[123]-[A-Za-z0-9_-]+/);
     if (!m) return toast('백업 키를 찾지 못했습니다');
     $('keyBox').value = m[0];
     const replace = db.items.length ? confirm('현재 기질 목록을 교체할까요?\n[확인] 교체  [취소] 기존 목록에 추가') : true;

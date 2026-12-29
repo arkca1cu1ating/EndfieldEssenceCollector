@@ -15,7 +15,7 @@ const FARM_LV = 4;                   // 순위 단계 수
 const PRI_LABEL = ['1순위', '2순위', '3순위', '4순위'];
 const FARM_STATSETS = (() => { const o = []; for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) for (let c = b + 1; c < 5; c++) o.push([a, b, c]); return o; })();
 const farmShort = (p, i) => NAMES[p][i].replace(/\s*증가$/, '');
-const farmCombo = n => [Math.floor(n / 168), Math.floor(n / 14) % 12, n % 14];   // n: 0~839
+const farmCombo = n => comboOf(n);   // n: 0 ~ NCOMBO-1 (v18: 3번째 15종 → 900)
 const farmCode = n => codeStr(farmCombo(n));
 const siteOn = s => !db.siteOff[s.key];
 /* 제외한 응집점 목록 정리 (v5 저장 데이터의 체크 해제 상태를 옮겨 온다) */
@@ -27,7 +27,7 @@ function farmNormalize() {
 /* ---------- 목표(노릴 기질) 만들기 ----------
    pri 0 = 1순위 … 3 = 4순위. w는 3·4순위의 가치(남은 재화 / 최대 재화) */
 function farmTargets(plan) {
-  const low = db.lowCost;
+  const low = db.lowCost, ds = dropSets();
   const groups = new Map();
   for (const w of db.weapons) {
     if (!PAT_RE.test(w.pattern)) continue;
@@ -42,7 +42,7 @@ function farmTargets(plan) {
     }
   }
   const all = [];
-  for (let n = 0; n < 840; n++) all.push(n);
+  for (let n = 0; n < NCOMBO; n++) if (canFarm(farmCombo(n), ds)) all.push(n);   // v18.1: 나오는 응집점이 없는 조합은 없는 것으로
   const out = [], p0Exact = new Map();
   const ordered = [...groups].sort((a, b) => (a[0].includes('-') ? 1 : 0) - (b[0].includes('-') ? 1 : 0)); // 정확한 코드 먼저
   for (const [pat, g] of ordered) {
@@ -50,6 +50,7 @@ function farmTargets(plan) {
     let combos = all.filter(n => patMatch(pat, farmCombo(n)));
     // '-' 무기는 다른 무기가 이미 1순위로 노리는 조합을 빼고 계산 (같은 기질을 두 번 세지 않음)
     if (!exact) combos = combos.filter(n => !p0Exact.has(n));
+    if (!combos.length) continue;   // 나올 수 있는 조합이 없는 무기 (예: 영속 거점이 아직 없음)
     if (g.miss.length) {
       out.push({ pri: 0, w: 1, need: g.miss.length, off: 0, combos, label: pat, names: g.miss.map(w => w.name) });
       if (exact) p0Exact.set(combos[0], g.miss.length);
@@ -147,7 +148,8 @@ function renderFarm(plan) {
   const cnt = [0, 0, 0, 0]; for (const t of targets) cnt[t.pri] += t.need;
   const all = SITE_REGIONS.reduce((s, r) => s + r.sites.length, 0);
   const on = SITE_REGIONS.reduce((s, r) => s + r.sites.filter(siteOn).length, 0);
-  $('farmSummary').innerHTML = `목표 <b>${db.goal === 2 ? '2차' : '1차'}</b> · ` + cnt.map((c, k) => `${PRI_LABEL[k]} ${c}개`).join(' · ') + ` · 계산한 응집점 ${on}/${all}곳`;
+  let nf = 0; { const ds = dropSets(); if (ds) for (let n = 0; n < NCOMBO; n++) if (!canFarm(comboOf(n), ds)) nf++; }
+  $('farmSummary').innerHTML = `목표 <b>${db.goal === 2 ? '2차' : '1차'}</b> · ` + cnt.map((c, k) => `${PRI_LABEL[k]} ${c}개`).join(' · ') + ` · 계산한 응집점 ${on}/${all}곳` + (nf ? ` · 나오는 응집점이 없는 ${nf}종 제외` : '');
   if (!all) { $('farmResult').innerHTML = '<p class="hint">응집점 데이터가 없습니다. data/sites.json을 확인하세요.</p>'; return; }
   if (!targets.length) { $('farmResult').innerHTML = '<p class="hint">더 노릴 기질이 없습니다.</p>'; return; }
   const top = results.filter(r => r.V.some(v => v > FARM_EPS)).slice(0, 3);
